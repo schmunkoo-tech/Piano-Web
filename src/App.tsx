@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Music2, TextQuote, Upload, Usb, Waves } from 'lucide-react'
 import { PianoKeyboard } from './components/PianoKeyboard'
 import { PracticeToolbar } from './components/PracticeToolbar'
+import { TransportBar } from './components/TransportBar'
 import { SongPicker } from './components/SongPicker'
 import { AddSongModal } from './components/AddSongModal'
 import { IconButton } from './components/ui/IconButton'
@@ -12,10 +13,12 @@ import { useQwertyKeyboard } from './hooks/useQwertyKeyboard'
 import { useWebMidi } from './hooks/useWebMidi'
 import { useSongPlayer, useSongTime } from './hooks/useSongPlayer'
 import { useSongLibrary } from './hooks/useSongLibrary'
-import { activeHands } from './audio/songPlayer'
+import { COUNT_IN_BEATS, activeHands } from './audio/songPlayer'
 import { noteOff as audioOff, noteOn as audioOn } from './audio/engine'
 import { isInC, transposeToC } from './lib/theory'
 import { midiToPitch } from './lib/notes'
+import { FULL_RANGE, focusRange, rangeLabel } from './lib/keyboardRange'
+import { enterFullscreen, exitFullscreen, fullscreenElement, onFullscreenChange } from './lib/fullscreen'
 import { starterSongs } from './data/starterSongs'
 import type { Hand, Song } from './types/song'
 
@@ -23,6 +26,16 @@ import type { Hand, Song } from './types/song'
 const SheetMusicView = lazy(() => import('./views/SheetMusicView'))
 
 type View = 'falling' | 'sheet' | 'chords'
+
+const ZOOM_STORAGE_KEY = 'piano-web:key-zoom'
+
+function loadZoom(): boolean {
+  try {
+    return localStorage.getItem(ZOOM_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 const VIEWS = [
   { value: 'falling', label: 'Falling Notes', icon: <Waves /> },
@@ -60,6 +73,37 @@ export default function App() {
   const [player, snapshot] = useSongPlayer(song, baseSong.id)
   const active = useMemo(() => activeHands(snapshot.mix), [snapshot.mix])
 
+  // Keyboard zoom: all 61 keys, or the 2–3 octaves the practiced hands use.
+  const [zoomed, setZoomed] = useState(loadZoom)
+  const zoomRange = useMemo(() => focusRange(song, active), [song, active])
+  const keyRange = zoomed ? zoomRange : FULL_RANGE
+  const changeZoom = useCallback((on: boolean) => {
+    setZoomed(on)
+    try {
+      localStorage.setItem(ZOOM_STORAGE_KEY, on ? '1' : '0')
+    } catch {
+      // Private mode: the choice just isn't remembered.
+    }
+  }, [])
+
+  // Focus mode: full screen (where allowed), and while playing only the music,
+  // the transport and the keyboard stay on screen.
+  const [focusMode, setFocusMode] = useState(false)
+  const focusRef = useRef(false)
+  const setFocus = useCallback((on: boolean) => {
+    focusRef.current = on
+    setFocusMode(on)
+  }, [])
+  const chromeHidden = focusMode && snapshot.playing
+  useEffect(
+    () =>
+      onFullscreenChange(() => {
+        // Leaving fullscreen with the system control also leaves focus mode.
+        if (!fullscreenElement() && focusRef.current) setFocus(false)
+      }),
+    [setFocus],
+  )
+
   // One path for every input source: touch, mouse, QWERTY, Web MIDI.
   const noteOn = useCallback(
     (midi: number, velocity: number) => {
@@ -89,6 +133,11 @@ export default function App() {
   // Space toggles playback when focus is not on a control.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && focusRef.current && !addOpen) {
+        setFocus(false)
+        exitFullscreen()
+        return
+      }
       if (e.code !== 'Space' || e.repeat || addOpen) return
       const t = e.target as HTMLElement | null
       if (t && t !== document.body && t.closest('button, input, select, textarea, [role]')) return
@@ -97,7 +146,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [player, addOpen])
+  }, [player, addOpen, setFocus])
 
   // Keyboard targets: notes of active hands sounding right now, colored by hand.
   const guideSelect = useCallback(
@@ -143,8 +192,11 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col gap-3 bg-canvas p-3 pt-[max(12px,env(safe-area-inset-top))] pr-[max(12px,env(safe-area-inset-right))] pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))]">
-      {/* Top bar: song + view switcher + sources */}
-      <header className="glass relative z-20 flex items-center gap-4 rounded-sheet px-3 py-2">
+      {/* Top bar: song + view switcher + sources. Hidden while playing in focus mode. */}
+      <header
+        hidden={chromeHidden}
+        className="glass chrome-in relative z-20 flex items-center gap-4 rounded-sheet px-3 py-1.5"
+      >
         <div className="flex min-w-0 flex-1 items-center">
           <SongPicker
             sections={songSections}
@@ -177,7 +229,19 @@ export default function App() {
         </div>
       </header>
 
-      <PracticeToolbar
+      <TransportBar
+        player={player}
+        snapshot={snapshot}
+        zoomLabel={rangeLabel(zoomRange)}
+        zoomed={zoomed}
+        onZoomChange={changeZoom}
+        focusMode={focusMode}
+        onFocusPress={() => setFocus(!focusRef.current)}
+        onFocusClick={() => (focusRef.current ? enterFullscreen() : exitFullscreen())}
+      />
+
+      {!chromeHidden && (
+        <PracticeToolbar
         player={player}
         snapshot={snapshot}
         transposed={transposed}
@@ -185,7 +249,8 @@ export default function App() {
         onTransposeChange={setTransposed}
         showNoteNames={showNoteNames}
         onShowNoteNamesChange={setShowNoteNames}
-      />
+        />
+      )}
 
       {/* Stage + keyboard: one surface, so falling notes land right on the keys. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-sheet bg-surface">
@@ -198,6 +263,7 @@ export default function App() {
               active={active}
               waiting={snapshot.waiting}
               showNoteNames={showNoteNames}
+              layoutKey={`${keyRange.lo}-${keyRange.hi}`}
             />
           )}
           {view === 'sheet' && (
@@ -208,9 +274,12 @@ export default function App() {
           {view === 'chords' && <ChordsLyricsView player={player} song={song} />}
 
           <WaitBanner waiting={snapshot.waiting} pending={snapshot.pending} />
-          <p className="glass pointer-events-none absolute right-3 bottom-3 hidden rounded-full px-3 py-1 text-footnote text-label-secondary xl:block">
-            Keys A–; · Octave Z/X · C{Math.floor(qwerty.baseMidi / 12) - 1}
-          </p>
+          <CountInOverlay beat={snapshot.countInBeat} />
+          {!chromeHidden && (
+            <p className="glass pointer-events-none absolute right-3 bottom-3 hidden rounded-full px-3 py-1 text-footnote text-label-secondary xl:block">
+              Keys A–; · Octave Z/X · C{Math.floor(qwerty.baseMidi / 12) - 1}
+            </p>
+          )}
         </main>
 
         {/* 61-key keyboard */}
@@ -223,6 +292,7 @@ export default function App() {
             pressed={pressed}
             guide={guide}
             showNoteNames={showNoteNames}
+            range={keyRange}
             onNoteOn={noteOn}
             onNoteOff={noteOff}
           />
@@ -242,6 +312,43 @@ export default function App() {
         onAdded={setBaseSong}
         onSelect={setBaseSong}
       />
+    </div>
+  )
+}
+
+/** Big beat number and four dots while the count-in runs. */
+function CountInOverlay({ beat }: { beat: number }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none absolute inset-0 flex items-center justify-center"
+    >
+      {beat > 0 && (
+        <div className="glass popover-in flex flex-col items-center gap-3 rounded-sheet px-8 py-5">
+          <span className="text-footnote font-semibold text-label-secondary uppercase">
+            Count-in
+          </span>
+          <span
+            key={beat}
+            className="beat-pop text-large-title font-bold text-label tabular-nums"
+            aria-label={`Beat ${beat} of ${COUNT_IN_BEATS}`}
+          >
+            {beat}
+          </span>
+          <span aria-hidden className="flex items-center gap-2">
+            {Array.from({ length: COUNT_IN_BEATS }, (_, i) => (
+              <span
+                key={i}
+                // Passed beats fill in, the current one is bigger: size and fill, not just color.
+                className={`rounded-full transition-transform duration-200 ${
+                  i < beat ? 'bg-label' : 'border-[1.5px] border-label-secondary'
+                } ${i === beat - 1 ? 'size-3' : 'size-2'}`}
+              />
+            ))}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

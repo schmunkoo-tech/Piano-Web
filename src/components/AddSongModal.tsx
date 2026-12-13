@@ -32,6 +32,7 @@ import type { Song } from '../types/song'
 import type { SongLibrary } from '../hooks/useSongLibrary'
 import type { LibrarySong } from '../lib/songLibrary'
 import { parseSong } from '../lib/importers/json'
+import { promptTemplate } from '../lib/importers/promptTemplate'
 import { ACCEPTED_EXTENSIONS, type FileImport, importSongFile } from '../lib/importers/file'
 import {
   DEFAULT_SPLIT_MIDI,
@@ -437,36 +438,6 @@ function SplitStepper({ value, onChange }: { value: number; onChange: (v: number
 // ---------------------------------------------------------------------------
 // Tab 2: Paste AI JSON
 
-function promptTemplate(songName: string): string {
-  const song = songName.trim() || '[SONG TITLE] by [ARTIST]'
-  return `Write "${song}" as a piano playsheet in JSON for a 61-key keyboard (C2 to C7).
-
-Rules:
-- Arrange it in C major (or A minor if the song is in a minor key) and set "key" to "C" (or "Am").
-- Right hand ("hand": "right") plays the melody, centered around middle C (C4 to C6).
-- Left hand ("hand": "left") plays simple bass notes or chords between C2 and B3.
-- Every pitch must be between C2 and C7, in scientific pitch notation: "C4", "F#3", "Bb4".
-- "startTime" and "duration" are in seconds from the start of the song. One beat lasts 60 / bpm seconds.
-- Put each lyric syllable on the right-hand note it is sung on. End a syllable with "-" when the word continues ("Twin-", "kle").
-- Put a chord symbol ("C", "Am", "G7", "F/C") on the first left-hand note where the harmony changes.
-- Sort notes by startTime.
-- Reply with the JSON only: no explanation and no code fences.
-
-Format:
-{
-  "title": "Song Title",
-  "artist": "Artist",
-  "key": "C",
-  "bpm": 100,
-  "timeSignature": [4, 4],
-  "notes": [
-    { "pitch": "C4", "startTime": 0, "duration": 0.55, "hand": "right", "lyric": "Twin-" },
-    { "pitch": "C3", "startTime": 0, "duration": 1.1, "hand": "left", "chord": "C" },
-    { "pitch": "C4", "startTime": 0.6, "duration": 0.55, "hand": "right", "lyric": "kle," }
-  ]
-}`
-}
-
 function JsonTab({ onDraft }: { onDraft: (d: Draft) => void }) {
   const textId = useId()
   const [text, setText] = useState('')
@@ -510,7 +481,7 @@ function JsonTab({ onDraft }: { onDraft: (d: Draft) => void }) {
     <div className="flex flex-col gap-4">
       <Group
         title="1. Ask an AI"
-        footer="Copies a prompt that asks for the song in C major, inside C2–C7, in the format below."
+        footer="Copies a prompt that spells out this app’s exact song format (title, key, bpm, time signature, and notes with pitch, midi, timing, hand, lyric and chord), ready for any AI chat."
       >
         <div className="flex items-center gap-3 py-1">
           <label className="min-w-0 flex-1">

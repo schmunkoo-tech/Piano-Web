@@ -29,6 +29,7 @@ export function IconButton({
   labelClassName = '',
   className = '',
   onPress,
+  onClick,
   ...rest
 }: IconButtonProps) {
   return (
@@ -42,6 +43,9 @@ export function IconButton({
       }}
       onClick={(e) => {
         if (e.detail === 0) onPress?.() // keyboard activation
+        // Extra click work runs after onPress, e.g. APIs that need user activation
+        // (fullscreen), which a touch pointerdown does not grant.
+        onClick?.(e)
       }}
       className={[
         'pressable hit-44 inline-flex shrink-0 items-center whitespace-nowrap justify-center gap-2 rounded-control px-3',

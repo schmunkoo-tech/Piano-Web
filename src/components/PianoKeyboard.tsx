@@ -1,6 +1,7 @@
-import { memo, useCallback, useMemo, useRef } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Hand } from '../types/song'
 import { KEYBOARD_MIDI, isBlackKey, midiToPitch, noteName } from '../lib/notes'
+import { FULL_RANGE, WHITE_KEYS, whiteIndex, type KeyRange } from '../lib/keyboardRange'
 
 interface PianoKeyboardProps {
   /** Notes currently held by the player (any input source). */
@@ -8,11 +9,12 @@ interface PianoKeyboardProps {
   /** Notes the song wants played next, colored by hand. */
   guide?: ReadonlyMap<number, Hand>
   showNoteNames?: boolean
+  /** Visible white-key range. Omit for all 61 keys; a smaller range zooms in. */
+  range?: KeyRange
   onNoteOn: (midi: number, velocity: number) => void
   onNoteOff: (midi: number) => void
 }
 
-const WHITE_KEYS = KEYBOARD_MIDI.filter((m) => !isBlackKey(m))
 const BLACK_KEYS = KEYBOARD_MIDI.filter(isBlackKey)
 const WHITE_WIDTH = 100 / WHITE_KEYS.length // percent
 const BLACK_WIDTH = WHITE_WIDTH * 0.62
@@ -36,18 +38,49 @@ function keyAt(x: number, y: number): { midi: number; el: Element } | null {
   return { midi: Number((el as HTMLElement).dataset.midi), el }
 }
 
+/** Zoom animation: spring from the CSS token, with a plain ease-out where linear() is unsupported. */
+function springEasing(): string {
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--ease-spring').trim()
+  return v && CSS.supports('transition-timing-function', v) ? v : 'cubic-bezier(0.2, 0.8, 0.2, 1)'
+}
+
 /**
  * 61-key (C2–C7) on-screen piano. Multi-touch with glissando: each pointer tracks the
  * key under it and sounds on pointerdown with zero delay.
+ *
+ * Zoom: the strip is laid out wider than the screen and slid so `range` fills it.
+ * Changing range animates with a FLIP transform (transform only, no layout animation).
  */
 export const PianoKeyboard = memo(function PianoKeyboard({
   pressed,
   guide,
   showNoteNames = false,
+  range = FULL_RANGE,
   onNoteOn,
   onNoteOff,
 }: PianoKeyboardProps) {
   const pointers = useRef(new Map<number, number>()) // pointerId -> midi
+  const clipRef = useRef<HTMLDivElement>(null)
+  const zoomRef = useRef<HTMLDivElement>(null)
+  const start = Math.max(0, whiteIndex(range.lo))
+  const count = Math.max(1, whiteIndex(range.hi) - start + 1)
+  const prev = useRef({ start, count })
+
+  useLayoutEffect(() => {
+    const from = prev.current
+    prev.current = { start, count }
+    const clip = clipRef.current
+    const zoom = zoomRef.current
+    if (!clip || !zoom || (from.start === start && from.count === count)) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // Invert: make the new layout look like the old one, then play to identity.
+    const scale = count / from.count
+    const shift = ((start - from.start) / from.count) * clip.clientWidth
+    zoom.animate(
+      [{ transform: `translateX(${shift}px) scaleX(${scale})` }, { transform: 'none' }],
+      { duration: 450, easing: springEasing() },
+    )
+  }, [start, count])
 
   const handleDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -112,17 +145,28 @@ export const PianoKeyboard = memo(function PianoKeyboard({
 
   return (
     <div
+      ref={clipRef}
       role="group"
-      aria-label="Piano keyboard, C2 to C7"
-      className="relative h-full w-full touch-none select-none"
+      aria-label={`Piano keyboard, ${midiToPitch(range.lo)} to ${midiToPitch(range.hi)}`}
+      className="relative h-full w-full touch-none overflow-hidden select-none"
       onPointerDown={handleDown}
       onPointerMove={handleMove}
       onPointerUp={handleUp}
       onPointerCancel={handleUp}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="flex h-full w-full gap-px">{whiteKeys}</div>
-      {blackKeys}
+      <div ref={zoomRef} className="h-full w-full origin-left">
+        <div
+          className="relative h-full"
+          style={{
+            width: `${(WHITE_KEYS.length / count) * 100}%`,
+            transform: `translateX(${(-start / WHITE_KEYS.length) * 100}%)`,
+          }}
+        >
+          <div className="flex h-full w-full gap-px">{whiteKeys}</div>
+          {blackKeys}
+        </div>
+      </div>
     </div>
   )
 })

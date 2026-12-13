@@ -1,11 +1,7 @@
-import { useCallback } from 'react'
 import {
   Gauge,
   Headphones,
   Hourglass,
-  Pause,
-  Play,
-  RotateCcw,
   Tags,
   Volume2,
   VolumeX,
@@ -13,7 +9,6 @@ import {
 } from 'lucide-react'
 import { IconButton } from './ui/IconButton'
 import { TEMPO_MAX, TEMPO_MIN, type PlayerSnapshot, type SongPlayer } from '../audio/songPlayer'
-import { useSongTime } from '../hooks/useSongPlayer'
 import type { Hand } from '../types/song'
 
 interface PracticeToolbarProps {
@@ -39,27 +34,15 @@ export function PracticeToolbar({
   showNoteNames,
   onShowNoteNamesChange,
 }: PracticeToolbarProps) {
-  const { playing, waitMode, waiting, tempo, mix, duration } = snapshot
+  const { waitMode, waiting, tempo, mix } = snapshot
   const tempoPct = Math.round(tempo * 100)
 
   return (
     <div
       role="toolbar"
       aria-label="Practice controls"
-      className="glass flex items-center gap-2 overflow-x-auto rounded-sheet px-3 py-2"
+      className="glass chrome-in flex items-center gap-2 overflow-x-auto rounded-sheet px-3 py-1.5"
     >
-      <IconButton
-        label={playing ? 'Pause' : 'Play'}
-        icon={playing ? <Pause /> : <Play />}
-        selected={playing}
-        onPress={() => player.toggle()}
-        className="w-14"
-      />
-      <IconButton label="Restart" icon={<RotateCcw />} onPress={() => player.restart()} />
-      <Clock player={player} duration={duration} />
-
-      <Divider />
-
       <IconButton
         label="Wait Mode"
         showLabel
@@ -82,7 +65,7 @@ export function PracticeToolbar({
         <span className="sr-only">Tempo</span>
         <input
           type="range"
-          className="range-slider w-28 min-[1300px]:w-36"
+          className="range-slider w-36 min-[1300px]:w-44"
           min={TEMPO_MIN * 100}
           max={TEMPO_MAX * 100}
           step={5}
@@ -122,36 +105,6 @@ export function PracticeToolbar({
 
 function Divider() {
   return <span aria-hidden className="mx-0.5 h-7 w-px shrink-0 bg-separator" />
-}
-
-function formatTime(s: number): string {
-  const sec = Math.max(0, Math.floor(s))
-  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
-}
-
-function Clock({ player, duration }: { player: SongPlayer; duration: number }) {
-  // Quarter-second steps: smooth enough for the bar, cheap for React.
-  const select = useCallback((t: number) => Math.floor(Math.max(0, t) * 4) / 4, [])
-  const seconds = useSongTime(player, select)
-  const progress = Math.min(1, Math.max(0, seconds / duration || 0))
-  return (
-    <div
-      className="flex shrink-0 flex-col items-center gap-1 px-1"
-      role="timer"
-      aria-label={`${formatTime(seconds)} of ${formatTime(duration)}`}
-    >
-      <span className="text-footnote font-semibold text-label tabular-nums">
-        {formatTime(seconds)}
-        <span className="text-label-secondary"> / {formatTime(duration)}</span>
-      </span>
-      <span aria-hidden className="h-1 w-16 overflow-hidden rounded-full bg-fill">
-        <span
-          className="block h-full w-full origin-left rounded-full bg-label"
-          style={{ transform: `scaleX(${progress})` }}
-        />
-      </span>
-    </div>
-  )
 }
 
 function HandControl({

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import type { SongPlayer } from '../audio/songPlayer'
 import type { Hand, Song } from '../types/song'
-import { isBlackKey, noteName } from '../lib/notes'
+import { isBlackKey, midiToPitch, noteName } from '../lib/notes'
 import { secondsPerBeat, secondsPerMeasure } from '../lib/theory'
 
 interface FallingNotesViewProps {
@@ -12,7 +12,12 @@ interface FallingNotesViewProps {
   active: Record<Hand, boolean>
   waiting: boolean
   showNoteNames: boolean
+  /** Changes when the keyboard zooms: lanes are re-measured while it animates. */
+  layoutKey?: string
 }
+
+/** Keyboard zoom animation length plus a margin (ms). */
+const RELAYOUT_MS = 600
 
 interface Lane {
   x: number
@@ -52,7 +57,11 @@ export function FallingNotesView(props: FallingNotesViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const propsRef = useRef(props)
   const dirty = useRef(true)
+  const relayoutUntil = useRef(0)
   useLayoutEffect(() => {
+    if (props.layoutKey !== propsRef.current.layoutKey) {
+      relayoutUntil.current = performance.now() + RELAYOUT_MS
+    }
     propsRef.current = props
     dirty.current = true
   })
@@ -69,13 +78,8 @@ export function FallingNotesView(props: FallingNotesViewProps) {
     let height = 0
     let dpr = 1
 
-    const measure = () => {
+    const measureLanes = () => {
       const rect = canvas.getBoundingClientRect()
-      dpr = Math.min(window.devicePixelRatio || 1, 2)
-      width = rect.width
-      height = rect.height
-      canvas.width = Math.round(width * dpr)
-      canvas.height = Math.round(height * dpr)
       const next = new Map<number, Lane>()
       propsRef.current.keyboardRef.current?.querySelectorAll<HTMLElement>('[data-midi]').forEach((el) => {
         const r = el.getBoundingClientRect()
@@ -84,6 +88,16 @@ export function FallingNotesView(props: FallingNotesViewProps) {
       })
       lanes = next
       dirty.current = true
+    }
+
+    const measure = () => {
+      const rect = canvas.getBoundingClientRect()
+      dpr = Math.min(window.devicePixelRatio || 1, 2)
+      width = rect.width
+      height = rect.height
+      canvas.width = Math.round(width * dpr)
+      canvas.height = Math.round(height * dpr)
+      measureLanes()
     }
 
     const ro = new ResizeObserver(measure)
@@ -100,6 +114,8 @@ export function FallingNotesView(props: FallingNotesViewProps) {
       raf = requestAnimationFrame(draw)
       const { player, song, active, waiting, showNoteNames } = propsRef.current
       const t = player.time
+      // Follow the keys while the keyboard zoom animates.
+      if (now < relayoutUntil.current) measureLanes()
       const pulse = waiting && !reduceMotion.matches
       if (!dirty.current && !pulse && t === lastTime && player.played.size === lastPlayed) return
       dirty.current = false
@@ -148,6 +164,7 @@ export function FallingNotesView(props: FallingNotesViewProps) {
       // Notes.
       ctx.textAlign = 'center'
       ctx.textBaseline = 'bottom'
+      const offscreen: Array<{ side: -1 | 1; y: number; midi: number; hand: Hand }> = []
       const notes = song.notes
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i]
@@ -156,6 +173,18 @@ export function FallingNotesView(props: FallingNotesViewProps) {
         if (end < t) continue
         const lane = lanes.get(n.midi)
         if (!lane) continue
+        // Zoomed keyboard: flag notes whose keys are off screen instead of hiding them.
+        if (lane.x + lane.w <= 1 || lane.x >= width - 1) {
+          if (active[n.hand]) {
+            offscreen.push({
+              side: lane.x < 0 ? -1 : 1,
+              y: Math.min(hitY, yOf(n.startTime)),
+              midi: n.midi,
+              hand: n.hand,
+            })
+          }
+          continue
+        }
 
         const color = n.hand === 'left' ? palette.left : palette.right
         const isActive = active[n.hand]
@@ -218,6 +247,29 @@ export function FallingNotesView(props: FallingNotesViewProps) {
           ctx.font = `700 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif`
           ctx.fillText(text, x + w / 2, bottom - 3, w - 2)
         }
+      }
+
+      // Off-screen notes: an arrow tab at the edge, at the note's height, with its pitch.
+      ctx.font = '700 12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif'
+      ctx.textBaseline = 'middle'
+      for (const o of offscreen) {
+        const tabW = 44
+        const tabH = 22
+        const y = Math.max(tabH / 2, Math.min(hitY - tabH / 2, o.y - tabH / 2))
+        const x = o.side < 0 ? 4 : width - 4 - tabW
+        ctx.fillStyle = o.hand === 'left' ? palette.left : palette.right
+        ctx.beginPath()
+        ctx.roundRect(x + (o.side < 0 ? 6 : 0), y - tabH / 2, tabW - 6, tabH, 6)
+        // Arrow point toward the hidden key: shape, not just color.
+        const tip = o.side < 0 ? x : x + tabW
+        const base = o.side < 0 ? x + 6 : x + tabW - 6
+        ctx.moveTo(base, y - 6)
+        ctx.lineTo(tip, y)
+        ctx.lineTo(base, y + 6)
+        ctx.fill()
+        ctx.fillStyle = 'rgb(0 0 0 / 0.82)'
+        ctx.textAlign = 'center'
+        ctx.fillText(midiToPitch(o.midi), x + tabW / 2 + (o.side < 0 ? 3 : -3), y + 1)
       }
 
       // Hit line.

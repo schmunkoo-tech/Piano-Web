@@ -1,6 +1,6 @@
 import type { Hand, Song, SongNote } from '../types/song'
-import { playbackAllOff, playbackNoteOff, playbackNoteOn } from './engine'
-import { songDuration } from '../lib/theory'
+import { metronomeClick, playbackAllOff, playbackNoteOff, playbackNoteOn } from './engine'
+import { secondsPerBeat, secondsPerMeasure, songDuration } from '../lib/theory'
 
 /**
  * Unified song playback engine.
@@ -14,6 +14,13 @@ import { songDuration } from '../lib/theory'
  *
  * Input from every source (touch, mouse, QWERTY, Web MIDI) arrives through
  * `noteOn(midi)`, so Wait Mode does not care where a note came from.
+ *
+ * Practice helpers live here too, so every view sees the same clock:
+ * - Count-in: four metronome beats before playback. From the top of the song the
+ *   clock pre-rolls through them, so the first note lands right after "4". From the
+ *   middle of a song the clock holds still while counting, then carries on.
+ * - A-B loop: when the clock reaches B it jumps back to A (beat-snapped), and the
+ *   played-note marks inside the loop reset for the next pass.
  */
 
 export interface HandMode {
@@ -41,6 +48,14 @@ export interface PlayerSnapshot {
   duration: number
   /** While Wait Mode holds the clock: the notes still to press. */
   pending: readonly PendingNote[]
+  /** Count-in is switched on. */
+  countIn: boolean
+  /** Beat of the count-in now sounding, 1–4; 0 when not counting. */
+  countInBeat: number
+  /** Loop start (A) in song seconds, or null. */
+  loopStart: number | null
+  /** Loop end (B) in song seconds, or null. The loop is active once B is set. */
+  loopEnd: number | null
 }
 
 type Listener = () => void
@@ -58,6 +73,25 @@ const EARLY_WINDOW = 0.35
 const HIT_WINDOW = 0.25
 /** Let the last notes ring and scroll past before stopping. */
 const TAIL = 1
+/** Beats counted in before playback. */
+export const COUNT_IN_BEATS = 4
+/** Schedule each metronome click this far ahead (seconds) on the audio clock. */
+const CLICK_LOOKAHEAD = 0.06
+
+interface CountIn {
+  /**
+   * preroll: the clock runs from `target - 4 beats` up to `target` (from the top).
+   * hold: the clock stays at `target` while counting (mid-song).
+   */
+  mode: 'preroll' | 'hold'
+  target: number
+  /** hold mode: performance.now() when counting started. */
+  startPerf: number
+  /** Highest beat index (0-based) whose click has been scheduled. */
+  scheduled: number
+  /** Beat shown in the UI, 1–4 (0 before the first). */
+  beat: number
+}
 
 interface WaitGroup {
   time: number
@@ -88,6 +122,10 @@ export class SongPlayer {
   private tempo = 1
   private mix: HandMix = DEFAULT_MIX
   private active: Record<Hand, boolean> = { left: true, right: true }
+  private countInOn = false
+  private countIn: CountIn | null = null
+  private loopStart: number | null = null
+  private loopEnd: number | null = null
 
   /** Indices into song.notes that the player has hit. */
   readonly played = new Set<number>()
@@ -142,8 +180,16 @@ export class SongPlayer {
   play(): void {
     if (this.playing) return
     if (this._time >= this.duration) this.seek(-LEAD_IN)
+    // With a loop set, playback always runs inside it.
+    if (
+      this.loopEnd !== null &&
+      (this._time < this.loopFrom - 1e-6 || this._time >= this.loopEnd - 1e-6)
+    ) {
+      this.seek(this.loopFrom)
+    }
     this.playing = true
     this.lastFrame = performance.now()
+    if (this.countInOn) this.startCountIn(this.lastFrame)
     this.raf = requestAnimationFrame(this.tick)
     this.emit()
   }
@@ -152,6 +198,7 @@ export class SongPlayer {
     if (!this.playing) return
     this.playing = false
     this.waiting = false
+    this.countIn = null
     cancelAnimationFrame(this.raf)
     this.releaseAll()
     this.emit()
@@ -162,9 +209,13 @@ export class SongPlayer {
     else this.play()
   }
 
+  /** Back to the top (or to A when a loop is set). Counts in again if it was playing. */
   restart(): void {
+    const wasPlaying = this.playing
+    this.pause()
     this.played.clear()
-    this.seek(-LEAD_IN)
+    this.seek(this.loopEnd !== null ? this.loopFrom : -LEAD_IN)
+    if (wasPlaying) this.play()
   }
 
   /** Jump to a song time. Keeps playing if it was playing. */
@@ -176,6 +227,8 @@ export class SongPlayer {
     this.groupCursor = this.firstGroupAtOrAfter(this._time)
     this.waiting = false
     this.lastFrame = performance.now()
+    // Seeking during a count-in counts in again from the new spot.
+    if (this.countIn && this.playing) this.startCountIn(this.lastFrame)
     this.emitTime()
     this.emit()
   }
@@ -186,6 +239,8 @@ export class SongPlayer {
     this.song = song
     this.duration = songDuration(song)
     this.played.clear()
+    this.loopStart = null
+    this.loopEnd = null
     this.rebuildGroups()
     this.seek(-LEAD_IN)
   }
@@ -209,7 +264,120 @@ export class SongPlayer {
   setTempo(tempo: number): void {
     const t = Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, tempo))
     if (t === this.tempo) return
+    // Keep a held count-in on the same beat at the new speed.
+    const ci = this.countIn
+    if (ci?.mode === 'hold') {
+      const now = performance.now()
+      const beats = this.countInBeats(now)
+      ci.startPerf = now - ((beats * secondsPerBeat(this.song)) / t) * 1000
+    }
     this.tempo = t
+    this.emit()
+  }
+
+  // ---- Count-in ---------------------------------------------------------------
+
+  setCountIn(on: boolean): void {
+    if (on === this.countInOn) return
+    this.countInOn = on
+    if (!on && this.countIn) {
+      // Stop counting and play on from where the count would have ended.
+      if (this.countIn.mode === 'hold') this.lastFrame = performance.now()
+      this.countIn = null
+    }
+    this.emit()
+  }
+
+  private startCountIn(now: number): void {
+    const len = COUNT_IN_BEATS * secondsPerBeat(this.song)
+    if (this._time <= 1e-6) {
+      // From the top: pre-roll so the notes fall in during the count and the
+      // first one lands on the beat after "4".
+      this.releaseAll()
+      this._time = -len
+      this.audioCursor = 0
+      this.groupCursor = this.firstGroupAtOrAfter(0)
+      this.countIn = { mode: 'preroll', target: 0, startPerf: now, scheduled: -1, beat: 0 }
+      this.emitTime()
+    } else {
+      this.countIn = { mode: 'hold', target: this._time, startPerf: now, scheduled: -1, beat: 0 }
+    }
+  }
+
+  /** Beats elapsed in the current count-in (fractional). */
+  private countInBeats(now: number): number {
+    const ci = this.countIn
+    if (!ci) return COUNT_IN_BEATS
+    const spb = secondsPerBeat(this.song)
+    if (ci.mode === 'preroll') return (this._time - (ci.target - COUNT_IN_BEATS * spb)) / spb
+    return (((now - ci.startPerf) / 1000) * this.tempo) / spb
+  }
+
+  /** Schedule clicks, update the visible beat, and end the count. Returns true while counting. */
+  private stepCountIn(now: number): boolean {
+    const ci = this.countIn
+    if (!ci) return false
+    const beats = this.countInBeats(now)
+    const spbReal = secondsPerBeat(this.song) / this.tempo
+    const ahead = beats + CLICK_LOOKAHEAD / spbReal
+    while (ci.scheduled + 1 < COUNT_IN_BEATS && ci.scheduled + 1 <= ahead) {
+      const b = ++ci.scheduled
+      metronomeClick(b === 0, (b - beats) * spbReal)
+    }
+    if (beats >= COUNT_IN_BEATS - 1e-6) {
+      if (ci.mode === 'hold') {
+        // Carry the exact remainder so the downbeat after "4" is on time.
+        this.lastFrame = ci.startPerf + ((COUNT_IN_BEATS * spbReal) * 1000)
+      }
+      this.countIn = null
+      this.emit()
+      return ci.mode === 'hold' && now < this.lastFrame
+    }
+    const beat = Math.min(COUNT_IN_BEATS, Math.max(0, Math.floor(beats + 1e-6) + 1))
+    if (beat !== ci.beat) {
+      ci.beat = beat
+      this.emit()
+    }
+    return ci.mode === 'hold'
+  }
+
+  // ---- A-B loop -----------------------------------------------------------------
+
+  private get loopFrom(): number {
+    return this.loopStart ?? 0
+  }
+
+  /** Snap to the nearest beat, so loops line up with the music. */
+  private snapToBeat(t: number): number {
+    const spb = secondsPerBeat(this.song)
+    return Math.round(t / spb) * spb
+  }
+
+  /** Set A at `time` (default: now). Drops B if it would come before A. */
+  setLoopStart(time = this._time): void {
+    const spb = secondsPerBeat(this.song)
+    const a = Math.min(Math.max(0, this.snapToBeat(time)), Math.max(0, this.duration - spb))
+    this.loopStart = a
+    if (this.loopEnd !== null && this.loopEnd <= a + 1e-6) this.loopEnd = null
+    this.emit()
+  }
+
+  /** Set B at `time` (default: now). A defaults to the start of the song. */
+  setLoopEnd(time = this._time): void {
+    const a = this.loopFrom
+    let b = Math.min(this.duration, this.snapToBeat(time))
+    // Too short or before A: loop at least one bar from A.
+    if (b <= a + 1e-6) b = Math.min(this.duration, a + secondsPerMeasure(this.song))
+    if (b <= a + 1e-6) return
+    this.loopStart = a
+    this.loopEnd = b
+    this.emit()
+  }
+
+  clearLoop(): void {
+    if (this.loopStart === null && this.loopEnd === null) return
+    this.loopStart = null
+    this.loopEnd = null
     this.emit()
   }
 
@@ -306,6 +474,12 @@ export class SongPlayer {
 
   private tick = (now: number): void => {
     if (!this.playing) return
+    // A held count-in keeps the clock still until "4" has passed.
+    if (this.stepCountIn(now)) {
+      if (this.countIn) this.lastFrame = now
+      this.raf = requestAnimationFrame(this.tick)
+      return
+    }
     const dt = Math.min(0.1, Math.max(0, (now - this.lastFrame) / 1000))
     this.lastFrame = now
     let next = this._time + dt * this.tempo
@@ -319,6 +493,13 @@ export class SongPlayer {
         this.waiting = hold
         this.emit()
       }
+    }
+
+    // A-B loop: back to A when the clock reaches B.
+    if (this.loopEnd !== null && !this.countIn && next >= this.loopEnd) {
+      this.seek(this.loopFrom)
+      this.raf = requestAnimationFrame(this.tick)
+      return
     }
 
     this.advanceTo(next)
@@ -421,6 +602,10 @@ export class SongPlayer {
       mix: this.mix,
       duration: this.duration,
       pending: this.pendingNotes(),
+      countIn: this.countInOn,
+      countInBeat: this.countIn?.beat ?? 0,
+      loopStart: this.loopEnd !== null ? this.loopFrom : this.loopStart,
+      loopEnd: this.loopEnd,
     }
   }
 

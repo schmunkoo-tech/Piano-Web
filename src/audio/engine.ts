@@ -7,6 +7,8 @@ import * as Tone from 'tone'
 let synth: Tone.PolySynth | null = null
 /** Separate voice bank for song playback so it never steals or releases the player's notes. */
 let playbackSynth: Tone.PolySynth | null = null
+/** Dry, short click for the count-in metronome. */
+let clickSynth: Tone.Synth | null = null
 let starting: Promise<void> | null = null
 
 function makeSynth(volume: number, out: Tone.ToneAudioNode): Tone.PolySynth {
@@ -24,6 +26,11 @@ function build(): void {
   const reverb = new Tone.Reverb({ decay: 1.8, wet: 0.18 }).toDestination()
   synth = makeSynth(-10, reverb)
   playbackSynth = makeSynth(-13, reverb)
+  clickSynth = new Tone.Synth({
+    oscillator: { type: 'triangle' },
+    envelope: { attack: 0.001, decay: 0.06, sustain: 0, release: 0.03 },
+    volume: -6,
+  }).toDestination()
 }
 
 /** Call inside the first user gesture (pointerdown / keydown). Safe to call repeatedly. */
@@ -61,6 +68,20 @@ export function playbackNoteOff(midi: number): void {
 
 export function playbackAllOff(): void {
   playbackSynth?.releaseAll()
+}
+
+/**
+ * Metronome click, `delay` seconds from now (scheduled on the audio clock so the
+ * count-in stays steady even when a frame is late). Beat 1 is accented higher.
+ */
+export function metronomeClick(accent: boolean, delay = 0): void {
+  if (!clickSynth || Tone.getContext().state !== 'running') return
+  clickSynth.triggerAttackRelease(
+    accent ? 1760 : 1175,
+    0.03,
+    Tone.now() + Math.max(0, delay),
+    accent ? 1 : 0.7,
+  )
 }
 
 /**
