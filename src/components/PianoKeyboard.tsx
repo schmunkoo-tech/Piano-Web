@@ -132,6 +132,16 @@ const HAND_BG: Record<Hand, string> = {
   right: 'bg-hand-right',
 }
 
+/** Guided (target) keys light up in their hand color, like the falling notes. */
+const WHITE_GUIDE_BG: Record<Hand, string> = {
+  left: 'bg-[color-mix(in_srgb,var(--color-hand-left)_55%,var(--color-key-white))]',
+  right: 'bg-[color-mix(in_srgb,var(--color-hand-right)_55%,var(--color-key-white))]',
+}
+const BLACK_GUIDE_BG: Record<Hand, string> = {
+  left: 'bg-[color-mix(in_srgb,var(--color-hand-left)_70%,var(--color-key-black))]',
+  right: 'bg-[color-mix(in_srgb,var(--color-hand-right)_70%,var(--color-key-black))]',
+}
+
 function WhiteKey({
   midi,
   active,
@@ -151,10 +161,11 @@ function WhiteKey({
       aria-label={midiToPitch(midi)}
       className={[
         'relative flex flex-1 origin-top flex-col items-center justify-end rounded-b-[6px] pb-2',
-        'bg-key-white shadow-[inset_0_-6px_0_rgb(0_0_0/0.12)]',
+        active ? 'bg-key-white-pressed' : guide ? WHITE_GUIDE_BG[guide] : 'bg-key-white',
+        'shadow-[inset_0_-6px_0_rgb(0_0_0/0.12)]',
         // Instant on press, spring on release.
         'transition-[transform,background-color,box-shadow] duration-300 ease-spring',
-        'data-[active]:scale-y-[0.985] data-[active]:bg-key-white-pressed data-[active]:duration-0',
+        'data-[active]:scale-y-[0.985] data-[active]:duration-0',
         'data-[active]:shadow-[inset_0_-2px_0_rgb(0_0_0/0.18)]',
       ].join(' ')}
     >
@@ -185,12 +196,15 @@ function BlackKey({ midi, active, guide }: { midi: number; active: boolean; guid
       style={{ left: `${blackKeyLeft(midi)}%`, width: `${BLACK_WIDTH}%` }}
       className={[
         'absolute top-0 z-10 flex h-[62%] origin-top items-end justify-center rounded-b-[5px] pb-2',
-        'bg-key-black shadow-[inset_0_-5px_0_rgb(255_255_255/0.08),0_3px_6px_rgb(0_0_0/0.5)]',
+        active ? 'bg-key-black-pressed' : guide ? BLACK_GUIDE_BG[guide] : 'bg-key-black',
+        'shadow-[inset_0_-5px_0_rgb(255_255_255/0.08),0_3px_6px_rgb(0_0_0/0.5)]',
         'transition-[transform,background-color] duration-300 ease-spring',
-        'data-[active]:scale-y-[0.98] data-[active]:bg-key-black-pressed data-[active]:duration-0',
+        'data-[active]:scale-y-[0.98] data-[active]:duration-0',
       ].join(' ')}
     >
-      {guide && <span aria-hidden className={`h-2 w-2 rounded-full ${HAND_BG[guide]}`} />}
+      {guide && (
+        <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${HAND_BG[guide]} ring-2 ring-white/70`} />
+      )}
     </div>
   )
 }

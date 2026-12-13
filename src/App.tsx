@@ -1,30 +1,24 @@
-import { useCallback, useMemo, useState } from 'react'
-import {
-  Hourglass,
-  Minus,
-  Music2,
-  Pause,
-  Piano,
-  Play,
-  Plus,
-  RotateCcw,
-  Tags,
-  TextQuote,
-  Upload,
-  Usb,
-  Waves,
-  Wand2,
-} from 'lucide-react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Music2, TextQuote, Upload, Usb, Waves } from 'lucide-react'
 import { PianoKeyboard } from './components/PianoKeyboard'
+import { PracticeToolbar } from './components/PracticeToolbar'
+import { SongPicker } from './components/SongPicker'
 import { IconButton } from './components/ui/IconButton'
 import { SegmentedControl } from './components/ui/SegmentedControl'
-import { StagePlaceholder } from './views/StagePlaceholder'
+import { FallingNotesView } from './views/FallingNotesView'
+import { ChordsLyricsView } from './views/ChordsLyricsView'
 import { useQwertyKeyboard } from './hooks/useQwertyKeyboard'
 import { useWebMidi } from './hooks/useWebMidi'
+import { useSongPlayer, useSongTime } from './hooks/useSongPlayer'
+import { activeHands } from './audio/songPlayer'
 import { noteOff as audioOff, noteOn as audioOn } from './audio/engine'
+import { isInC, transposeToC } from './lib/theory'
 import { midiToPitch } from './lib/notes'
-import { demoSong } from './data/demoSong'
+import { starterSongs } from './data/starterSongs'
 import type { Hand, Song } from './types/song'
+
+// OpenSheetMusicDisplay is heavy: load the view (and OSMD) only when it opens.
+const SheetMusicView = lazy(() => import('./views/SheetMusicView'))
 
 type View = 'falling' | 'sheet' | 'chords'
 
@@ -34,44 +28,81 @@ const VIEWS = [
   { value: 'chords', label: 'Chords & Lyrics', icon: <TextQuote /> },
 ] as const
 
-const TEMPO_STEPS = [50, 60, 70, 80, 90, 100, 110, 125, 150] as const
-
 export default function App() {
-  const [song] = useState<Song>(demoSong)
+  const [baseSong, setBaseSong] = useState<Song>(starterSongs[0])
+  const [transposed, setTransposed] = useState(false)
   const [view, setView] = useState<View>('falling')
   const [pressed, setPressed] = useState<ReadonlySet<number>>(() => new Set())
-  const [playing, setPlaying] = useState(false)
-  const [waitMode, setWaitMode] = useState(true)
-  const [handOn, setHandOn] = useState<Record<Hand, boolean>>({ left: true, right: true })
-  const [tempoIndex, setTempoIndex] = useState(5) // 100%
   const [showNoteNames, setShowNoteNames] = useState(false)
+  const keyboardRef = useRef<HTMLElement>(null)
+
+  // Transpose happens on the unified Song, before the player or any view sees it.
+  const song = useMemo(
+    () => (transposed ? transposeToC(baseSong) : baseSong),
+    [baseSong, transposed],
+  )
+  const [player, snapshot] = useSongPlayer(song, baseSong.id)
+  const active = useMemo(() => activeHands(snapshot.mix), [snapshot.mix])
 
   // One path for every input source: touch, mouse, QWERTY, Web MIDI.
-  const noteOn = useCallback((midi: number, velocity: number) => {
-    audioOn(midi, velocity)
-    setPressed((prev) => new Set(prev).add(midi))
-  }, [])
-  const noteOff = useCallback((midi: number) => {
-    audioOff(midi)
-    setPressed((prev) => {
-      const next = new Set(prev)
-      next.delete(midi)
-      return next
-    })
-  }, [])
+  const noteOn = useCallback(
+    (midi: number, velocity: number) => {
+      audioOn(midi, velocity)
+      setPressed((prev) => new Set(prev).add(midi))
+      player.noteOn(midi)
+    },
+    [player],
+  )
+  const noteOff = useCallback(
+    (midi: number) => {
+      audioOff(midi)
+      setPressed((prev) => {
+        const next = new Set(prev)
+        next.delete(midi)
+        return next
+      })
+      player.noteOff(midi)
+    },
+    [player],
+  )
 
   const qwerty = useQwertyKeyboard({ onNoteOn: noteOn, onNoteOff: noteOff })
   const midi = useWebMidi({ onNoteOn: noteOn, onNoteOff: noteOff })
 
-  // Preview: highlight the song's first chord so the guide colors are visible.
+  // Space toggles playback when focus is not on a control.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return
+      const t = e.target as HTMLElement | null
+      if (t && t !== document.body && t.closest('button, input, select, textarea, [role]')) return
+      e.preventDefault()
+      player.toggle()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [player])
+
+  // Keyboard targets: notes of active hands sounding right now, colored by hand.
+  const guideSelect = useCallback(
+    (t: number) => {
+      let key = ''
+      for (const n of song.notes) {
+        if (n.startTime > t + 0.03) break
+        if (active[n.hand] && t < n.startTime + n.duration) key += `${n.midi}${n.hand[0]},`
+      }
+      return key
+    },
+    [song, active],
+  )
+  const guideKey = useSongTime(player, guideSelect)
   const guide = useMemo(() => {
     const map = new Map<number, Hand>()
-    for (const n of song.notes) {
-      if (n.startTime > 0) break
-      if (handOn[n.hand]) map.set(n.midi, n.hand)
+    for (const part of guideKey.split(',')) {
+      if (!part) continue
+      map.set(Number(part.slice(0, -1)), part.endsWith('l') ? 'left' : 'right')
     }
     return map
-  }, [song, handOn])
+  }, [guideKey])
 
   const heldLabel = [...pressed]
     .sort((a, b) => a - b)
@@ -80,7 +111,7 @@ export default function App() {
 
   const midiLabel =
     midi.status === 'ready'
-      ? midi.inputs[0] ?? 'MIDI ready'
+      ? (midi.inputs[0] ?? 'MIDI ready')
       : midi.status === 'connecting'
         ? 'Connecting…'
         : midi.status === 'denied'
@@ -89,23 +120,21 @@ export default function App() {
             ? 'No Web MIDI'
             : 'Connect MIDI'
 
+  const keyLabel =
+    transposed && song.key !== baseSong.key ? `${baseSong.key} → ${song.key}` : song.key
+  const alreadyInC = isInC(baseSong.key)
+
   return (
-    <div className="flex h-full flex-col gap-3 bg-canvas p-3 pt-[max(12px,env(safe-area-inset-top))] pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]">
+    <div className="flex h-full flex-col gap-3 bg-canvas p-3 pt-[max(12px,env(safe-area-inset-top))] pr-[max(12px,env(safe-area-inset-right))] pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))]">
       {/* Top bar: song + view switcher + sources */}
-      <header className="glass flex items-center gap-4 rounded-sheet px-3 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span
-            aria-hidden
-            className="inline-flex size-11 shrink-0 items-center justify-center rounded-[12px] bg-gradient-to-b from-[#ff9f0a] to-[#ff6b00] text-white"
-          >
-            <Piano className="size-6" strokeWidth={2} />
-          </span>
-          <div className="min-w-0">
-            <h1 className="truncate text-body font-semibold">{song.title}</h1>
-            <p className="truncate text-footnote text-label-secondary">
-              {song.artist} · {song.key} · {song.bpm} BPM · {song.timeSignature.join('/')}
-            </p>
-          </div>
+      <header className="glass relative z-20 flex items-center gap-4 rounded-sheet px-3 py-2">
+        <div className="flex min-w-0 flex-1 items-center">
+          <SongPicker
+            songs={starterSongs}
+            current={baseSong}
+            subtitle={`${song.artist} · ${keyLabel} · ${song.bpm} BPM · ${song.timeSignature.join('/')}`}
+            onSelect={setBaseSong}
+          />
         </div>
 
         <SegmentedControl label="View" segments={VIEWS} value={view} onChange={setView} />
@@ -114,6 +143,7 @@ export default function App() {
           <IconButton
             label={midiLabel}
             showLabel
+            labelClassName="hidden min-[1180px]:inline"
             icon={<Usb />}
             selected={midi.status === 'ready'}
             tint="bg-success/20 text-success"
@@ -124,147 +154,98 @@ export default function App() {
         </div>
       </header>
 
-      {/* Stage: the active learning view (opaque content surface) */}
-      <main className="min-h-0 flex-1 overflow-hidden rounded-sheet bg-surface">
-        {view === 'falling' && (
-          <StagePlaceholder
-            icon={<Waves />}
-            title="Falling Notes"
-            description="Notes fall toward the keys in left-hand cyan and right-hand orange. Play along on your keyboard or tap the keys below."
-          />
-        )}
-        {view === 'sheet' && (
-          <StagePlaceholder
-            icon={<Music2 />}
-            title="Sheet Music"
-            description="Grand staff rendered with OpenSheetMusicDisplay, with optional note names under each note."
-          />
-        )}
-        {view === 'chords' && (
-          <StagePlaceholder
-            icon={<TextQuote />}
-            title="Chords & Lyrics"
-            description="A lead sheet with chord symbols above the lyrics, following the playhead."
-          />
-        )}
-      </main>
+      <PracticeToolbar
+        player={player}
+        snapshot={snapshot}
+        transposed={transposed}
+        alreadyInC={alreadyInC}
+        onTransposeChange={setTransposed}
+        showNoteNames={showNoteNames}
+        onShowNoteNamesChange={setShowNoteNames}
+      />
 
-      {/* Transport bar */}
-      <div className="glass flex items-center gap-2 rounded-sheet px-3 py-2">
-        <IconButton
-          label={playing ? 'Pause' : 'Play'}
-          icon={playing ? <Pause /> : <Play />}
-          selected={playing}
-          onPress={() => setPlaying((p) => !p)}
-          className="w-14"
-        />
-        <IconButton label="Restart" icon={<RotateCcw />} onPress={() => setPlaying(false)} />
+      {/* Stage + keyboard: one surface, so falling notes land right on the keys. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-sheet bg-surface">
+        <main className="relative min-h-0 flex-1 overflow-hidden">
+          {view === 'falling' && (
+            <FallingNotesView
+              player={player}
+              song={song}
+              keyboardRef={keyboardRef}
+              active={active}
+              waiting={snapshot.waiting}
+              showNoteNames={showNoteNames}
+            />
+          )}
+          {view === 'sheet' && (
+            <Suspense fallback={null}>
+              <SheetMusicView player={player} song={song} showNoteNames={showNoteNames} />
+            </Suspense>
+          )}
+          {view === 'chords' && <ChordsLyricsView player={player} song={song} />}
 
-        <Divider />
-
-        <IconButton
-          label="Wait Mode"
-          showLabel
-          icon={<Hourglass />}
-          selected={waitMode}
-          onPress={() => setWaitMode((w) => !w)}
-        />
-        <IconButton
-          label="Left hand"
-          showLabel
-          icon={<HandDot hand="left" />}
-          selected={handOn.left}
-          tint="bg-hand-left/20 text-hand-left"
-          onPress={() => setHandOn((h) => ({ ...h, left: !h.left }))}
-        />
-        <IconButton
-          label="Right hand"
-          showLabel
-          icon={<HandDot hand="right" />}
-          selected={handOn.right}
-          tint="bg-hand-right/20 text-hand-right"
-          onPress={() => setHandOn((h) => ({ ...h, right: !h.right }))}
-        />
-
-        <Divider />
-
-        <div className="flex items-center gap-1" role="group" aria-label="Tempo">
-          <IconButton
-            label="Slower"
-            icon={<Minus />}
-            disabled={tempoIndex === 0}
-            onPress={() => setTempoIndex((i) => Math.max(0, i - 1))}
-          />
-          <output
-            aria-live="polite"
-            className="w-16 text-center text-subheadline font-semibold tabular-nums"
-          >
-            {TEMPO_STEPS[tempoIndex]}%
-          </output>
-          <IconButton
-            label="Faster"
-            icon={<Plus />}
-            disabled={tempoIndex === TEMPO_STEPS.length - 1}
-            onPress={() => setTempoIndex((i) => Math.min(TEMPO_STEPS.length - 1, i + 1))}
-          />
-        </div>
-
-        <Divider />
-
-        <IconButton label="Transpose to C" showLabel icon={<Wand2 />} />
-        <IconButton
-          label="Note names"
-          icon={<Tags />}
-          selected={showNoteNames}
-          onPress={() => setShowNoteNames((s) => !s)}
-        />
-
-        <div className="ml-auto flex min-w-0 items-center gap-3 pl-2 text-footnote text-label-secondary">
-          <span className="truncate font-mono text-label" aria-live="polite">
-            {heldLabel || ' '}
-          </span>
-          <span className="hidden whitespace-nowrap xl:inline">
+          <WaitBanner waiting={snapshot.waiting} pending={snapshot.pending} />
+          <p className="glass pointer-events-none absolute right-3 bottom-3 hidden rounded-full px-3 py-1 text-footnote text-label-secondary xl:block">
             Keys A–; · Octave Z/X · C{Math.floor(qwerty.baseMidi / 12) - 1}
-          </span>
-        </div>
+          </p>
+        </main>
+
+        {/* 61-key keyboard */}
+        <section
+          ref={keyboardRef}
+          aria-label="Keyboard"
+          className="relative h-[30vh] min-h-[180px] shrink-0 bg-[#0b0b0c] px-1.5 pb-1.5 shadow-[inset_0_8px_12px_rgb(0_0_0/0.6)]"
+        >
+          <PianoKeyboard
+            pressed={pressed}
+            guide={guide}
+            showNoteNames={showNoteNames}
+            onNoteOn={noteOn}
+            onNoteOff={noteOff}
+          />
+        </section>
       </div>
 
-      {/* 61-key keyboard */}
-      <section
-        aria-label="Keyboard"
-        className="h-[30vh] min-h-[180px] shrink-0 overflow-hidden rounded-card bg-[#0b0b0c] p-1.5 pt-0 shadow-[inset_0_8px_12px_rgb(0_0_0/0.6)]"
-      >
-        <PianoKeyboard
-          pressed={pressed}
-          guide={guide}
-          showNoteNames={showNoteNames}
-          onNoteOn={noteOn}
-          onNoteOff={noteOff}
-        />
-      </section>
+      <p className="sr-only" aria-live="polite">
+        {heldLabel}
+      </p>
     </div>
   )
 }
 
-function Divider() {
-  return <span aria-hidden className="mx-1 h-7 w-px bg-separator" />
-}
-
-function HandDot({ hand }: { hand: Hand }) {
+/** Floating hint while Wait Mode holds the clock: which keys to press. */
+function WaitBanner({
+  waiting,
+  pending,
+}: {
+  waiting: boolean
+  pending: ReadonlyArray<{ midi: number; hand: Hand; pitch: string }>
+}) {
+  const show = waiting && pending.length > 0
   return (
-    <svg viewBox="0 0 20 20">
-      <circle cx="10" cy="10" r="6" fill={`var(--color-hand-${hand})`} />
-      <text
-        x="10"
-        y="13.5"
-        textAnchor="middle"
-        fontSize="9"
-        fontWeight="700"
-        fill="#000"
-        stroke="none"
-      >
-        {hand === 'left' ? 'L' : 'R'}
-      </text>
-    </svg>
+    <div
+      aria-live="polite"
+      className="pointer-events-none absolute inset-x-0 top-3 flex justify-center"
+    >
+      {show && (
+        <div className="glass popover-in flex items-center gap-2 rounded-full py-1.5 pr-2 pl-4">
+          <span className="text-subheadline font-semibold">Play</span>
+          {pending.map((p) => (
+            <span
+              key={`${p.midi}-${p.hand}`}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-subheadline font-bold text-canvas ${
+                p.hand === 'left' ? 'bg-hand-left' : 'bg-hand-right'
+              }`}
+            >
+              <span className="sr-only">{p.hand === 'left' ? 'left hand' : 'right hand'}</span>
+              <span aria-hidden className="text-caption opacity-75">
+                {p.hand === 'left' ? 'L' : 'R'}
+              </span>
+              {p.pitch}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

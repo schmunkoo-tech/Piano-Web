@@ -162,3 +162,75 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Popovers and sheets: spring in from slightly smaller (transform + opacity only). */
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(-4px);
+  }
+}
+@utility popover-in {
+  animation: popover-in 380ms var(--ease-spring) both;
+}
+
+/*
+ * iOS-style slider. The thumb looks 28px but its hit box is 44×44 (transparent
+ * border, background clipped to the padding box). `--fill` sets the tinted track.
+ */
+@layer components {
+  .range-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 44px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+    --fill: 50%;
+  }
+  .range-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+      to right,
+      var(--color-accent) var(--fill),
+      var(--color-fill) var(--fill)
+    );
+  }
+  .range-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--color-fill);
+  }
+  .range-slider::-moz-range-progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--color-accent);
+  }
+  .range-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    margin-top: -20px;
+    border-radius: 50%;
+    border: 8px solid transparent;
+    background: var(--color-label) padding-box;
+    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.4));
+    transition: transform 320ms var(--ease-spring-bouncy);
+  }
+  .range-slider:active::-webkit-slider-thumb {
+    transform: scale(1.12);
+    transition-duration: 0ms;
+  }
+  .range-slider::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 8px solid transparent;
+    background: var(--color-label) padding-box;
+    filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.4));
+  }
+}
