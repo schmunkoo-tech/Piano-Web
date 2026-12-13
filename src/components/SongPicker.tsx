@@ -1,26 +1,55 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown, Piano } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { BadgeCheck, Check, ChevronDown, Piano, Search, Star, XCircle } from 'lucide-react'
 import type { Song } from '../types/song'
+import { SegmentedControl } from './ui/SegmentedControl'
+import { EMPTY_PROGRESS, type ProgressMap, type SongProgress, formatLastPlayed } from '../lib/progress'
+import { SONG_FILTERS, type SongFilter, songCategories } from '../lib/songCategories'
 
-export interface SongSection {
-  title: string
-  songs: readonly Song[]
+export interface LibraryEntry {
+  song: Song
+  /** Uploaded or pasted by the user (the "Custom" filter). */
+  userAdded: boolean
 }
 
 interface SongPickerProps {
-  /** Grouped library, e.g. "My Songs" then "Starter Songs". Empty sections are hidden. */
-  sections: readonly SongSection[]
+  /** User songs first, then the starter songs. */
+  entries: readonly LibraryEntry[]
+  progress: ProgressMap
   current: Song
   /** Shown under the title, e.g. "Beethoven · C · 92 BPM · 4/4". */
   subtitle: string
   onSelect: (song: Song) => void
+  onToggleFavorite: (id: string) => void
 }
 
-/** Song title button that opens a glass popover listing the library. */
-export function SongPicker({ sections, current, subtitle, onSelect }: SongPickerProps) {
+interface Section {
+  title: string
+  entries: LibraryEntry[]
+}
+
+/**
+ * Song title button that opens the library drawer: search, category filter,
+ * favorites pinned on top, and each song's progress (completion badge, best
+ * accuracy, last played).
+ *
+ * Rows select on click, not pointerdown: the list scrolls, and a finger that starts
+ * a scroll on a row must not pick that song. `touch-action: manipulation` keeps the
+ * tap instant.
+ */
+export function SongPicker({
+  entries,
+  progress,
+  current,
+  subtitle,
+  onSelect,
+  onToggleFavorite,
+}: SongPickerProps) {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<SongFilter>('all')
   const rootRef = useRef<HTMLDivElement>(null)
-  const menuId = useId()
+  const panelId = useId()
+  const searchId = useId()
 
   useEffect(() => {
     if (!open) return
@@ -38,13 +67,33 @@ export function SongPicker({ sections, current, subtitle, onSelect }: SongPicker
     }
   }, [open])
 
+  const sections = useMemo<Section[]>(() => {
+    const q = query.trim().toLowerCase()
+    const matches = entries.filter(({ song, userAdded }) => {
+      if (filter !== 'all' && !songCategories(song.id, userAdded).includes(filter)) return false
+      if (!q) return true
+      return [song.title, song.artist, song.key].some((s) => s.toLowerCase().includes(q))
+    })
+    const fav = (e: LibraryEntry) => !!progress[e.song.id]?.favorite
+    return [
+      { title: 'Favorites', entries: matches.filter(fav) },
+      { title: 'My Songs', entries: matches.filter((e) => e.userAdded && !fav(e)) },
+      { title: 'Starter Songs', entries: matches.filter((e) => !e.userAdded && !fav(e)) },
+    ].filter((s) => s.entries.length > 0)
+  }, [entries, progress, query, filter])
+
+  const choose = (song: Song) => {
+    onSelect(song)
+    setOpen(false)
+  }
+
   return (
     <div ref={rootRef} className="relative min-w-0">
       <button
         type="button"
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={panelId}
         onPointerDown={(e) => {
           if (e.button === 0) setOpen((o) => !o)
         }}
@@ -75,55 +124,158 @@ export function SongPicker({ sections, current, subtitle, onSelect }: SongPicker
 
       {open && (
         <div
-          id={menuId}
-          role="menu"
-          aria-label="Songs"
-          className="glass popover-in absolute top-full left-0 z-50 mt-2 max-h-[min(520px,70vh)] w-80 origin-top-left overflow-y-auto overscroll-contain rounded-card p-1.5"
+          id={panelId}
+          role="dialog"
+          aria-label="Song library"
+          className="glass-thick popover-in absolute top-full left-0 z-50 mt-2 flex max-h-[min(620px,78vh)] w-[460px] max-w-[calc(100vw-24px)] origin-top-left flex-col rounded-card"
         >
-          {sections
-            .filter((section) => section.songs.length > 0)
-            .map((section) => (
-              <div key={section.title} role="group" aria-label={section.title}>
-                <p className="px-3 pt-1.5 pb-1 text-footnote font-semibold text-label-secondary">
-                  {section.title}
-                </p>
-                {section.songs.map((s) => {
-                  const selected = s.id === current.id
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={selected}
-                      onPointerDown={(e) => {
-                        if (e.button !== 0) return
-                        onSelect(s)
-                        setOpen(false)
-                      }}
-                      onClick={(e) => {
-                        if (e.detail !== 0) return
-                        onSelect(s)
-                        setOpen(false)
-                      }}
-                      className="flex min-h-11 w-full items-center gap-3 rounded-control px-3 py-2 text-left hover:bg-fill-secondary"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-callout font-semibold">{s.title}</span>
-                        <span className="block truncate text-footnote text-label-secondary">
-                          {s.artist} · {s.key} · {s.bpm} BPM
-                        </span>
-                      </span>
-                      <Check
-                        aria-hidden
-                        className={`size-5 shrink-0 stroke-2 text-accent ${selected ? '' : 'invisible'}`}
+          <div className="flex flex-col gap-2 border-b border-separator p-2">
+            <label htmlFor={searchId} className="sr-only">
+              Search songs
+            </label>
+            <div className="relative flex items-center">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute left-3 size-[18px] stroke-2 text-label-secondary"
+              />
+              <input
+                id={searchId}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search title, artist or key"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="search"
+                className="min-h-11 w-full rounded-control bg-fill-secondary pr-11 pl-10 text-body text-label placeholder:text-label-secondary focus-visible:outline-offset-0 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setQuery('')}
+                  className="pressable hit-44 absolute right-0 inline-flex items-center justify-center text-label-secondary"
+                >
+                  <XCircle aria-hidden className="size-[18px] stroke-2" />
+                </button>
+              )}
+            </div>
+            <SegmentedControl
+              label="Filter songs"
+              segments={SONG_FILTERS}
+              value={filter}
+              onChange={setFilter}
+              compact
+            />
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
+            {sections.length === 0 ? (
+              <p className="px-3 py-8 text-center text-subheadline text-label-secondary">
+                {query.trim() ? `No songs match “${query.trim()}”.` : 'No songs in this category yet.'}
+              </p>
+            ) : (
+              sections.map((section) => (
+                <section key={section.title} aria-label={section.title}>
+                  <h3 className="px-3 pt-2 pb-1 text-footnote font-semibold text-label-secondary">
+                    {section.title}
+                  </h3>
+                  <ul>
+                    {section.entries.map(({ song }) => (
+                      <SongRow
+                        key={song.id}
+                        song={song}
+                        progress={progress[song.id] ?? EMPTY_PROGRESS}
+                        selected={song.id === current.id}
+                        onSelect={() => choose(song)}
+                        onToggleFavorite={() => onToggleFavorite(song.id)}
                       />
-                    </button>
-                  )
-                })}
-              </div>
-            ))}
+                    ))}
+                  </ul>
+                </section>
+              ))
+            )}
+          </div>
         </div>
       )}
     </div>
+  )
+}
+
+function SongRow({
+  song,
+  progress,
+  selected,
+  onSelect,
+  onToggleFavorite,
+}: {
+  song: Song
+  progress: SongProgress
+  selected: boolean
+  onSelect: () => void
+  onToggleFavorite: () => void
+}) {
+  const favorite = !!progress.favorite
+  return (
+    <li className="flex items-center gap-1">
+      <button
+        type="button"
+        aria-current={selected || undefined}
+        onClick={onSelect}
+        className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-control px-3 py-2 text-left transition-colors duration-150 hover:bg-fill-secondary active:bg-fill"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-callout font-semibold">{song.title}</span>
+          <span className="block truncate text-footnote text-label-secondary">
+            {song.artist} · {song.key} · {song.bpm} BPM
+          </span>
+          <ProgressLine progress={progress} />
+        </span>
+        <Check
+          aria-hidden
+          className={`size-5 shrink-0 stroke-2 text-accent ${selected ? '' : 'invisible'}`}
+        />
+        {selected && <span className="sr-only">(playing)</span>}
+      </button>
+      <button
+        type="button"
+        aria-pressed={favorite}
+        aria-label={`Favorite ${song.title}`}
+        title={favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+        onClick={onToggleFavorite}
+        className="pressable hit-44 inline-flex shrink-0 items-center justify-center rounded-control hover:bg-fill-secondary"
+      >
+        {/* Filled vs outline star: state reads by shape, not just color. */}
+        <Star
+          aria-hidden
+          className={`size-5 stroke-[1.9] ${favorite ? 'fill-warning text-warning' : 'text-label-secondary'}`}
+        />
+      </button>
+    </li>
+  )
+}
+
+/** Subtle progress line: completion badge, best accuracy, last played. */
+function ProgressLine({ progress }: { progress: SongProgress }) {
+  const { completions, bestAccuracy, lastPlayedAt } = progress
+  if (!completions && lastPlayedAt === undefined) {
+    return <span className="mt-0.5 block text-caption text-label-secondary">Not played yet</span>
+  }
+  return (
+    <span className="mt-0.5 flex items-center gap-2 text-caption text-label-secondary">
+      {completions > 0 && (
+        <span className="inline-flex items-center gap-1 font-semibold text-success">
+          <BadgeCheck aria-hidden className="size-3.5 stroke-2" />
+          Completed
+        </span>
+      )}
+      {bestAccuracy !== undefined && (
+        <span className="tabular-nums">
+          Best <span className="font-semibold text-label">{bestAccuracy}%</span>
+        </span>
+      )}
+      {lastPlayedAt !== undefined && <span>{formatLastPlayed(lastPlayedAt)}</span>}
+    </span>
   )
 }

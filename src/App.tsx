@@ -1,9 +1,10 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Music2, TextQuote, Upload, Usb, Waves } from 'lucide-react'
 import { PianoKeyboard } from './components/PianoKeyboard'
 import { PracticeToolbar } from './components/PracticeToolbar'
 import { TransportBar } from './components/TransportBar'
-import { SongPicker } from './components/SongPicker'
+import { type LibraryEntry, SongPicker } from './components/SongPicker'
+import { PerformanceSummary } from './components/PerformanceSummary'
 import { AddSongModal } from './components/AddSongModal'
 import { IconButton } from './components/ui/IconButton'
 import { SegmentedControl } from './components/ui/SegmentedControl'
@@ -13,6 +14,7 @@ import { useQwertyKeyboard } from './hooks/useQwertyKeyboard'
 import { useWebMidi } from './hooks/useWebMidi'
 import { useSongPlayer, useSongTime } from './hooks/useSongPlayer'
 import { useSongLibrary } from './hooks/useSongLibrary'
+import { useSongProgress } from './hooks/useSongProgress'
 import { COUNT_IN_BEATS, activeHands } from './audio/songPlayer'
 import { noteOff as audioOff, noteOn as audioOn } from './audio/engine'
 import { isInC, transposeToC } from './lib/theory'
@@ -52,13 +54,15 @@ export default function App() {
     selectedSong.id.startsWith('starter-') || library.songs.some((s) => s.song.id === selectedSong.id)
       ? selectedSong
       : starterSongs[0]
-  const songSections = useMemo(
+  const libraryEntries = useMemo<LibraryEntry[]>(
     () => [
-      { title: 'My Songs', songs: library.songs.map((s) => s.song) },
-      { title: 'Starter Songs', songs: starterSongs },
+      ...library.songs.map((s) => ({ song: s.song, userAdded: true })),
+      ...starterSongs.map((song) => ({ song, userAdded: false })),
     ],
     [library.songs],
   )
+  const songProgress = useSongProgress()
+  const { markPlayed, recordResult } = songProgress
   const [transposed, setTransposed] = useState(false)
   const [view, setView] = useState<View>('falling')
   const [pressed, setPressed] = useState<ReadonlySet<number>>(() => new Set())
@@ -72,6 +76,28 @@ export default function App() {
   )
   const [player, snapshot] = useSongPlayer(song, baseSong.id)
   const active = useMemo(() => activeHands(snapshot.mix), [snapshot.mix])
+
+  // Progress: stamp "last played" when playback starts, and record each finished run.
+  // Progress is keyed by the original song, so a transposed run counts for it too.
+  const baseIdRef = useRef(baseSong.id)
+  const progressRef = useRef(songProgress.progress)
+  useLayoutEffect(() => {
+    baseIdRef.current = baseSong.id
+    progressRef.current = songProgress.progress
+  })
+  const [previousBest, setPreviousBest] = useState<number | undefined>()
+  useEffect(() => {
+    if (snapshot.playing) markPlayed(baseIdRef.current)
+  }, [snapshot.playing, markPlayed])
+  useEffect(
+    () =>
+      player.onFinish((result) => {
+        const id = baseIdRef.current
+        setPreviousBest(progressRef.current[id]?.bestAccuracy)
+        recordResult(id, result)
+      }),
+    [player, recordResult],
+  )
 
   // Keyboard zoom: all 61 keys, or the 2–3 octaves the practiced hands use.
   const [zoomed, setZoomed] = useState(loadZoom)
@@ -199,10 +225,12 @@ export default function App() {
       >
         <div className="flex min-w-0 flex-1 items-center">
           <SongPicker
-            sections={songSections}
+            entries={libraryEntries}
+            progress={songProgress.progress}
             current={baseSong}
             subtitle={`${song.artist} · ${keyLabel} · ${song.bpm} BPM · ${song.timeSignature.join('/')}`}
             onSelect={setBaseSong}
+            onToggleFavorite={songProgress.toggleFavorite}
           />
         </div>
 
@@ -298,6 +326,16 @@ export default function App() {
           />
         </section>
       </div>
+
+      {snapshot.result && (
+        <PerformanceSummary
+          key={snapshot.result.finishedAt}
+          result={snapshot.result}
+          songTitle={baseSong.title}
+          player={player}
+          previousBest={previousBest}
+        />
+      )}
 
       <p className="sr-only" aria-live="polite">
         {heldLabel}

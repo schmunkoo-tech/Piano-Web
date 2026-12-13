@@ -193,7 +193,7 @@ function Timeline({
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3">
       <span className="w-10 shrink-0 text-right text-footnote font-semibold text-label tabular-nums">
-        {formatTime(seconds)}
+        {formatTime(Math.min(seconds, duration))}
       </span>
       <div
         ref={trackRef}

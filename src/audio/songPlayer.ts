@@ -1,6 +1,7 @@
 import type { Hand, Song, SongNote } from '../types/song'
 import { metronomeClick, playbackAllOff, playbackNoteOff, playbackNoteOn } from './engine'
 import { secondsPerBeat, secondsPerMeasure, songDuration } from '../lib/theory'
+import { type PracticeResult, scoreRun } from '../lib/scoring'
 
 /**
  * Unified song playback engine.
@@ -56,10 +57,26 @@ export interface PlayerSnapshot {
   loopStart: number | null
   /** Loop end (B) in song seconds, or null. The loop is active once B is set. */
   loopEnd: number | null
+  /** Score of the run that just reached the end of the song, until dismissed or replayed. */
+  result: PracticeResult | null
 }
 
 type Listener = () => void
 type TimeListener = (time: number) => void
+type FinishListener = (result: PracticeResult) => void
+
+/**
+ * One attempt at the song, from the first Play until the clock reaches the end.
+ * Scored notes start at `from`; a run that started at the top counts as a full run.
+ */
+interface Run {
+  from: number
+  /** Keys pressed during the run. A run with none was only listened to. */
+  presses: number
+  /** Wait Mode: notes that needed a retry (a wrong key was pressed first). */
+  fumbled: Set<number>
+  waitMode: boolean
+}
 
 export const TEMPO_MIN = 0.4
 export const TEMPO_MAX = 1.2
@@ -126,6 +143,8 @@ export class SongPlayer {
   private countIn: CountIn | null = null
   private loopStart: number | null = null
   private loopEnd: number | null = null
+  private run: Run | null = null
+  private result: PracticeResult | null = null
 
   /** Indices into song.notes that the player has hit. */
   readonly played = new Set<number>()
@@ -138,6 +157,7 @@ export class SongPlayer {
   private lastFrame = 0
   private listeners = new Set<Listener>()
   private timeListeners = new Set<TimeListener>()
+  private finishListeners = new Set<FinishListener>()
   private snapshot: PlayerSnapshot
 
   constructor(song: Song) {
@@ -160,6 +180,12 @@ export class SongPlayer {
   onTime(listener: TimeListener): () => void {
     this.timeListeners.add(listener)
     return () => this.timeListeners.delete(listener)
+  }
+
+  /** Called once each time a run reaches the end of the song with keys played. */
+  onFinish(listener: FinishListener): () => void {
+    this.finishListeners.add(listener)
+    return () => this.finishListeners.delete(listener)
   }
 
   /** Current position in song seconds. Negative during the lead-in. */
@@ -188,6 +214,10 @@ export class SongPlayer {
       this.seek(this.loopFrom)
     }
     this.playing = true
+    this.result = null
+    if (!this.run) {
+      this.run = { from: this._time, presses: 0, fumbled: new Set(), waitMode: this.waitMode }
+    }
     this.lastFrame = performance.now()
     if (this.countInOn) this.startCountIn(this.lastFrame)
     this.raf = requestAnimationFrame(this.tick)
@@ -214,6 +244,8 @@ export class SongPlayer {
     const wasPlaying = this.playing
     this.pause()
     this.played.clear()
+    this.run = null
+    this.result = null
     this.seek(this.loopEnd !== null ? this.loopFrom : -LEAD_IN)
     if (wasPlaying) this.play()
   }
@@ -223,6 +255,13 @@ export class SongPlayer {
     this.releaseAll()
     this._time = Math.max(-LEAD_IN, Math.min(time, this.duration))
     for (const i of this.played) if (this.song.notes[i].startTime >= this._time) this.played.delete(i)
+    if (this.run) {
+      // Going back re-opens those notes; the run now covers them too.
+      this.run.from = Math.min(this.run.from, this._time)
+      for (const i of this.run.fumbled) {
+        if (this.song.notes[i].startTime >= this._time) this.run.fumbled.delete(i)
+      }
+    }
     this.audioCursor = this.firstNoteAtOrAfter(this._time)
     this.groupCursor = this.firstGroupAtOrAfter(this._time)
     this.waiting = false
@@ -239,6 +278,8 @@ export class SongPlayer {
     this.song = song
     this.duration = songDuration(song)
     this.played.clear()
+    this.run = null
+    this.result = null
     this.loopStart = null
     this.loopEnd = null
     this.rebuildGroups()
@@ -381,6 +422,23 @@ export class SongPlayer {
     this.emit()
   }
 
+  /** Loop A–B (beat-snapped) and park the playhead at A, ready to play. */
+  loopSection(start: number, end: number): void {
+    this.pause()
+    this.setLoopStart(start)
+    this.setLoopEnd(end)
+    this.run = null
+    this.result = null
+    this.seek(this.loopFrom)
+  }
+
+  /** Hide the end-of-song summary. */
+  dismissResult(): void {
+    if (!this.result) return
+    this.result = null
+    this.emit()
+  }
+
   setWaitMode(on: boolean): void {
     if (on === this.waitMode) return
     this.waitMode = on
@@ -430,10 +488,15 @@ export class SongPlayer {
   /** Every input source lands here (after it has already sounded the note). */
   noteOn(midi: number): void {
     const notes = this.song.notes
+    if (this.run && this.playing) this.run.presses++
     if (this.waitMode) {
       this.skipCompletedGroups()
       const g = this.groups[this.groupCursor]
       if (!g || g.time - this._time > EARLY_WINDOW) return
+      // A key that is not in the chord at the line: the notes still to play need a retry.
+      if (this.run && this.playing && !this.isNearbyNote(midi, g.time)) {
+        for (const i of g.indices) if (!this.played.has(i)) this.run.fumbled.add(i)
+      }
       let matched = false
       for (const i of g.indices) {
         if (notes[i].midi === midi && !this.played.has(i)) {
@@ -464,6 +527,23 @@ export class SongPlayer {
       }
     }
     if (best >= 0) this.played.add(best)
+  }
+
+  /**
+   * Whether `midi` belongs to the music around `time` in either hand: the chord at
+   * the line, its neighbours, or a note still held. Playing along with a muted hand
+   * is not a mistake.
+   */
+  private isNearbyNote(midi: number, time: number): boolean {
+    const notes = this.song.notes
+    for (let i = this.firstNoteAtOrAfter(time - 8); i < notes.length; i++) {
+      const n = notes[i]
+      if (n.startTime > time + EARLY_WINDOW) break
+      if (n.midi !== midi) continue
+      if (Math.abs(n.startTime - time) <= EARLY_WINDOW) return true
+      if (n.startTime <= this._time && this._time < n.startTime + n.duration) return true
+    }
+    return false
   }
 
   noteOff(midi: number): void {
@@ -505,6 +585,7 @@ export class SongPlayer {
     this.advanceTo(next)
 
     if (this._time >= this.duration + TAIL) {
+      this.finishRun()
       this.pause()
       return
     }
@@ -531,6 +612,24 @@ export class SongPlayer {
       }
     }
     this.emitTime()
+  }
+
+  /** Score the run that just reached the end. Runs with no keys pressed were only listened to. */
+  private finishRun(): void {
+    const run = this.run
+    this.run = null
+    if (!run || run.presses === 0) return
+    const result = scoreRun({
+      song: this.song,
+      from: run.from,
+      active: this.active,
+      played: this.played,
+      fumbled: run.fumbled,
+      waitMode: run.waitMode || this.waitMode,
+    })
+    if (!result) return
+    this.result = result
+    this.finishListeners.forEach((l) => l(result))
   }
 
   private releaseAll(): void {
@@ -606,6 +705,7 @@ export class SongPlayer {
       countInBeat: this.countIn?.beat ?? 0,
       loopStart: this.loopEnd !== null ? this.loopFrom : this.loopStart,
       loopEnd: this.loopEnd,
+      result: this.result,
     }
   }
 

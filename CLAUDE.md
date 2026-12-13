@@ -43,8 +43,13 @@ installed on this account, so this section is the source of truth until it is.
 - **Color:** Apple system dark palette (systemBackground #000, secondary #1C1C1E,
   tertiary #2C2C2E, systemBlue #0A84FF accent). Left hand = systemTeal-ish cyan,
   right hand = systemOrange, consistently everywhere (keys, falling notes, staff).
-- Respect safe areas (`env(safe-area-inset-*)`), never disable pinch-zoom on
-  content outside the keyboard, keep visible focus rings for keyboard users.
+- Respect safe areas (`env(safe-area-inset-*)`) and keep visible focus rings for
+  keyboard users.
+- **Home Screen web app (PWA).** `public/manifest.json` + Apple touch icons in
+  `index.html`. The viewport is locked on purpose (Calvin's call, Dec 2026):
+  `user-scalable=no`, `overscroll-behavior: none`, `touch-action: pan-x pan-y` on
+  `html`/`body`, and `lockViewport()` cancels Safari pinch gestures, so fast playing
+  never zooms or bounces the page. Scrollable panels use `overscroll-contain`.
 
 ## 2. Target hardware
 

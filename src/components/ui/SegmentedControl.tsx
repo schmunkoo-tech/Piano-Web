@@ -11,6 +11,8 @@ interface SegmentedControlProps<T extends string> {
   segments: readonly Segment<T>[]
   value: T
   onChange: (value: T) => void
+  /** Tighter side padding, for many segments in a narrow popover. */
+  compact?: boolean
 }
 
 /** iPadOS-style segmented control with a spring-animated selection thumb. */
@@ -19,6 +21,7 @@ export function SegmentedControl<T extends string>({
   segments,
   value,
   onChange,
+  compact = false,
 }: SegmentedControlProps<T>) {
   const index = Math.max(
     0,
@@ -56,7 +59,8 @@ export function SegmentedControl<T extends string>({
               if (e.key === 'Enter' || e.key === ' ') onChange(s.value)
             }}
             className={[
-              'relative z-10 inline-flex min-h-11 items-center justify-center gap-2 px-4',
+              'relative z-10 inline-flex min-h-11 items-center justify-center gap-2',
+              compact ? 'px-2' : 'px-4',
               'text-subheadline font-semibold transition-colors duration-200',
               active ? 'text-label' : 'text-label-secondary hover:text-label',
             ].join(' ')}

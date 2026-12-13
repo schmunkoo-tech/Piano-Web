@@ -85,6 +85,21 @@
     height: 100%;
   }
 
+  /*
+   * App-like viewport (Home Screen web app): no rubber-band bounce, no pull-to-refresh,
+   * no page scroll, and no pinch / double-tap zoom while tapping keys. Inner lists
+   * still scroll (pan-x pan-y), with overscroll-contain so they never chain to the page.
+   */
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    background-color: var(--color-canvas);
+  }
+
   body {
     @apply bg-canvas font-sans text-body text-label antialiased;
     overscroll-behavior: none;
@@ -128,6 +143,21 @@
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.06),
     0 8px 32px rgb(0 0 0 / 0.45);
+}
+
+/*
+ * Thicker glass for large panels (library drawer, summary card) where text sits over
+ * busy content. Also used inside other glass, where nested backdrop blur can't reach
+ * the page behind.
+ */
+@utility glass-thick {
+  background-color: rgb(28 28 30 / 0.94);
+  -webkit-backdrop-filter: saturate(180%) blur(30px);
+  backdrop-filter: saturate(180%) blur(30px);
+  border: 1px solid rgb(255 255 255 / 0.1);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 16px 48px rgb(0 0 0 / 0.55);
 }
 
 /* Guarantees a 44×44 hit area around a smaller visual. */
