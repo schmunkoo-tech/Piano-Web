@@ -1,0 +1,112 @@
+# Piano Web — Project Rules
+
+Tablet-first, dark-mode, Apple-inspired piano learning web app (think GarageBand and
+Apple Music on iPadOS). Stack: React 19 + TypeScript + Vite + Tailwind CSS v4, with
+`tone`, `@tonejs/midi`, `opensheetmusicdisplay` and `lucide-react`.
+
+Commands: `npm run dev` (dev server), `npm run build` (type check + production build),
+`npm run lint` (oxlint).
+
+## 1. Design: Apple Human Interface Guidelines (strict)
+
+These rules come from Apple's HIG. The `/apple-design` skill was requested but is not
+installed on this account, so this section is the source of truth until it is.
+
+- **Instant pointer-down feedback.** Piano keys and transport controls react on
+  `pointerdown`, never on `click`. No tap delay: keep `touch-action: manipulation`
+  (or `none` on the keyboard surface), no 300 ms waits, no hover-only states. Visual
+  pressed state and audio both start in the same `pointerdown` handler.
+- **Touch targets ≥ 44×44 px** for every tablet control (buttons, toggles, segmented
+  controls, sliders' thumbs). Keep ≥ 8 px between adjacent targets. Use the
+  `.hit-44` utility or `min-h-11 min-w-11` when the visible glyph is smaller.
+  The one exception is the full 61-key strip: 36 white keys across a tablet leaves
+  ~32 px per key, offset by very tall keys. Any zoomed/partial keyboard view must
+  keep white keys ≥ 44 px wide.
+- **Pressed states:** use the `pressable` utility or `IconButton` (`onPress` fires
+  on pointerdown, and on click only for keyboard activation).
+- **High contrast.** Text ≥ 4.5:1 against its background, large text and icons
+  ≥ 3:1. Use the semantic tokens in `src/index.css` (`label`, `label-secondary`,
+  `accent`, etc.), never raw hex in components. Never convey state by color alone
+  (pair it with an icon, label or shape).
+- **Subtle glassmorphism.** Only on floating chrome (toolbars, sheets, popovers,
+  modals) via the `.glass` utility: translucent dark fill + `backdrop-blur` + 1 px
+  hairline border. Content surfaces (falling notes, sheet music) stay opaque.
+- **Fluid spring animations.** Use the `--ease-spring` / `--ease-spring-bouncy`
+  tokens (CSS `linear()` springs) for transforms and opacity only; never animate
+  layout properties. Exits are faster than entrances. Always honor
+  `prefers-reduced-motion` (already globally handled in `src/index.css`).
+- **Typography:** the system stack (`-apple-system`, SF Pro on Apple devices). Use
+  Apple's type ramp (Large Title 34, Title 28/22/20, Headline 17 semibold, Body 17,
+  Callout 16, Subheadline 15, Footnote 13, Caption 12). Nothing below 12 px.
+- **Icons:** `lucide-react` only, 1.75–2 px stroke. No emoji as icons. Icon-only
+  buttons need an `aria-label`.
+- **Color:** Apple system dark palette (systemBackground #000, secondary #1C1C1E,
+  tertiary #2C2C2E, systemBlue #0A84FF accent). Left hand = systemTeal-ish cyan,
+  right hand = systemOrange, consistently everywhere (keys, falling notes, staff).
+- Respect safe areas (`env(safe-area-inset-*)`), never disable pinch-zoom on
+  content outside the keyboard, keep visible focus rings for keyboard users.
+
+## 2. Target hardware
+
+- **Screen:** tablet in landscape (design at 1180×820 iPad Air; must work 1024–1366
+  wide). Desktop is a bonus, phones are not a target.
+- **Instrument:** 61-key keyboard, **C2 to C7, MIDI notes 36–96** (36 white + 25
+  black keys). Constants live in `src/lib/notes.ts` (`KEYBOARD_MIN_MIDI`,
+  `KEYBOARD_MAX_MIDI`). Anything outside that range must be octave-shifted into it
+  or flagged, never silently dropped.
+
+## 3. Unified Song Schema — `src/types/song.ts`
+
+Every song, whether built-in, uploaded as `.mid` / `.musicxml`, or pasted as AI JSON,
+**must normalize into the single `Song` interface** before any view touches it:
+
+```ts
+interface Song {
+  id: string;
+  title: string;
+  artist: string;
+  key: string;            // e.g. "C", "F#m", "Bb"
+  bpm: number;
+  timeSignature: [number, number]; // e.g. [4, 4]
+  notes: Array<{
+    pitch: string;        // scientific pitch, e.g. "C4", "F#3"
+    midi: number;         // 36–96 on the target keyboard
+    startTime: number;    // seconds from song start
+    duration: number;     // seconds
+    hand: 'left' | 'right';
+    lyric?: string;
+    chord?: string;
+  }>;
+  musicXml?: string;      // optional raw MusicXML for the Sheet Music view
+}
+```
+
+- Views (Falling Notes, Sheet Music, Chords/Lyrics), Wait Mode, hand mutes, tempo and
+  Transpose read only from `Song`. Never pass raw MIDI/MusicXML/JSON into a view.
+- Importers live in `src/lib/importers/` and each returns a `Song` (or throws a
+  readable error). Validate pasted JSON with `parseSong()` from
+  `src/lib/importers/json.ts`; do not trust it.
+- Notes are sorted by `startTime`. `pitch` and `midi` must agree (use the helpers in
+  `src/lib/notes.ts`).
+- Hand assignment when the source has none: midi < 60 → left, otherwise right.
+
+## 4. Input: Web MIDI is optional
+
+- The app must be fully usable with **no MIDI device and no Web MIDI support**
+  (Safari/iPadOS has none). Feature-detect `navigator.requestMIDIAccess`; never call
+  it at import time and never block the UI on it.
+- Every feature must work with all three fallbacks on the on-screen 61-key piano:
+  **touchscreen (multi-touch, glissando), mouse click, and QWERTY** (see
+  `src/hooks/useQwertyKeyboard.ts`: `A W S E D F T G Y H U J K O L P ;` play a 17-key
+  span, `Z`/`X` shift octave).
+- All input sources feed the same `noteOn(midi, velocity)` / `noteOff(midi)` path so
+  Wait Mode and scoring do not care where a note came from.
+
+## 5. Code conventions
+
+- Function components + hooks, strict TypeScript, no `any`.
+- Audio goes through `src/audio/engine.ts` (zero-lookahead Tone.js context).
+  `unlockAudioOnFirstGesture()` in `main.tsx` unlocks it on the first touch/key;
+  iPadOS will not start audio from a touch `pointerdown` alone.
+- Keep heavy libraries (`opensheetmusicdisplay`, `@tonejs/midi`) lazily imported in
+  the view/importer that needs them.

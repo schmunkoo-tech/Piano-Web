@@ -1,0 +1,196 @@
+import { memo, useCallback, useMemo, useRef } from 'react'
+import type { Hand } from '../types/song'
+import { KEYBOARD_MIDI, isBlackKey, midiToPitch, noteName } from '../lib/notes'
+
+interface PianoKeyboardProps {
+  /** Notes currently held by the player (any input source). */
+  pressed: ReadonlySet<number>
+  /** Notes the song wants played next, colored by hand. */
+  guide?: ReadonlyMap<number, Hand>
+  showNoteNames?: boolean
+  onNoteOn: (midi: number, velocity: number) => void
+  onNoteOff: (midi: number) => void
+}
+
+const WHITE_KEYS = KEYBOARD_MIDI.filter((m) => !isBlackKey(m))
+const BLACK_KEYS = KEYBOARD_MIDI.filter(isBlackKey)
+const WHITE_WIDTH = 100 / WHITE_KEYS.length // percent
+const BLACK_WIDTH = WHITE_WIDTH * 0.62
+
+/** Left edge (percent) of a black key: centered on the boundary after its lower white neighbor. */
+function blackKeyLeft(midi: number): number {
+  const whiteIndex = WHITE_KEYS.indexOf(midi - 1)
+  return (whiteIndex + 1) * WHITE_WIDTH - BLACK_WIDTH / 2
+}
+
+/** Louder toward the front edge of the key, like GarageBand. */
+function velocityFromPointer(e: PointerEvent | React.PointerEvent, el: Element): number {
+  const rect = el.getBoundingClientRect()
+  const t = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
+  return 0.4 + 0.6 * t
+}
+
+function keyAt(x: number, y: number): { midi: number; el: Element } | null {
+  const el = document.elementFromPoint(x, y)?.closest('[data-midi]')
+  if (!el) return null
+  return { midi: Number((el as HTMLElement).dataset.midi), el }
+}
+
+/**
+ * 61-key (C2–C7) on-screen piano. Multi-touch with glissando: each pointer tracks the
+ * key under it and sounds on pointerdown with zero delay.
+ */
+export const PianoKeyboard = memo(function PianoKeyboard({
+  pressed,
+  guide,
+  showNoteNames = false,
+  onNoteOn,
+  onNoteOff,
+}: PianoKeyboardProps) {
+  const pointers = useRef(new Map<number, number>()) // pointerId -> midi
+
+  const handleDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const hit = keyAt(e.clientX, e.clientY)
+      if (!hit) return
+      e.preventDefault()
+      e.currentTarget.setPointerCapture(e.pointerId)
+      pointers.current.set(e.pointerId, hit.midi)
+      onNoteOn(hit.midi, velocityFromPointer(e, hit.el))
+    },
+    [onNoteOn],
+  )
+
+  const handleMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const current = pointers.current.get(e.pointerId)
+      if (current === undefined) return
+      const hit = keyAt(e.clientX, e.clientY)
+      if (hit?.midi === current) return
+      onNoteOff(current)
+      if (hit) {
+        pointers.current.set(e.pointerId, hit.midi)
+        onNoteOn(hit.midi, velocityFromPointer(e, hit.el))
+      } else {
+        pointers.current.delete(e.pointerId)
+      }
+    },
+    [onNoteOn, onNoteOff],
+  )
+
+  const handleUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const current = pointers.current.get(e.pointerId)
+      if (current === undefined) return
+      pointers.current.delete(e.pointerId)
+      onNoteOff(current)
+    },
+    [onNoteOff],
+  )
+
+  const whiteKeys = useMemo(
+    () =>
+      WHITE_KEYS.map((midi) => (
+        <WhiteKey
+          key={midi}
+          midi={midi}
+          active={pressed.has(midi)}
+          guide={guide?.get(midi)}
+          showName={showNoteNames}
+        />
+      )),
+    [pressed, guide, showNoteNames],
+  )
+
+  const blackKeys = useMemo(
+    () =>
+      BLACK_KEYS.map((midi) => (
+        <BlackKey key={midi} midi={midi} active={pressed.has(midi)} guide={guide?.get(midi)} />
+      )),
+    [pressed, guide],
+  )
+
+  return (
+    <div
+      role="group"
+      aria-label="Piano keyboard, C2 to C7"
+      className="relative h-full w-full touch-none select-none"
+      onPointerDown={handleDown}
+      onPointerMove={handleMove}
+      onPointerUp={handleUp}
+      onPointerCancel={handleUp}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className="flex h-full w-full gap-px">{whiteKeys}</div>
+      {blackKeys}
+    </div>
+  )
+})
+
+const HAND_BG: Record<Hand, string> = {
+  left: 'bg-hand-left',
+  right: 'bg-hand-right',
+}
+
+function WhiteKey({
+  midi,
+  active,
+  guide,
+  showName,
+}: {
+  midi: number
+  active: boolean
+  guide?: Hand
+  showName: boolean
+}) {
+  const isC = midi % 12 === 0
+  return (
+    <div
+      data-midi={midi}
+      data-active={active || undefined}
+      aria-label={midiToPitch(midi)}
+      className={[
+        'relative flex flex-1 origin-top flex-col items-center justify-end rounded-b-[6px] pb-2',
+        'bg-key-white shadow-[inset_0_-6px_0_rgb(0_0_0/0.12)]',
+        // Instant on press, spring on release.
+        'transition-[transform,background-color,box-shadow] duration-300 ease-spring',
+        'data-[active]:scale-y-[0.985] data-[active]:bg-key-white-pressed data-[active]:duration-0',
+        'data-[active]:shadow-[inset_0_-2px_0_rgb(0_0_0/0.18)]',
+      ].join(' ')}
+    >
+      {guide && (
+        <span
+          aria-hidden
+          className={`mb-1 h-2.5 w-2.5 rounded-full ${HAND_BG[guide]} ring-2 ring-black/20`}
+        />
+      )}
+      {(showName || isC) && (
+        <span
+          className={`text-caption font-semibold ${isC ? 'text-black/70' : 'text-black/50'}`}
+          aria-hidden
+        >
+          {isC ? midiToPitch(midi) : noteName(midi)}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function BlackKey({ midi, active, guide }: { midi: number; active: boolean; guide?: Hand }) {
+  return (
+    <div
+      data-midi={midi}
+      data-active={active || undefined}
+      aria-label={midiToPitch(midi)}
+      style={{ left: `${blackKeyLeft(midi)}%`, width: `${BLACK_WIDTH}%` }}
+      className={[
+        'absolute top-0 z-10 flex h-[62%] origin-top items-end justify-center rounded-b-[5px] pb-2',
+        'bg-key-black shadow-[inset_0_-5px_0_rgb(255_255_255/0.08),0_3px_6px_rgb(0_0_0/0.5)]',
+        'transition-[transform,background-color] duration-300 ease-spring',
+        'data-[active]:scale-y-[0.98] data-[active]:bg-key-black-pressed data-[active]:duration-0',
+      ].join(' ')}
+    >
+      {guide && <span aria-hidden className={`h-2 w-2 rounded-full ${HAND_BG[guide]}`} />}
+    </div>
+  )
+}
