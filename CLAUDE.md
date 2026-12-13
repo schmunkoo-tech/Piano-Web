@@ -102,8 +102,9 @@ interface Song {
   it at import time and never block the UI on it.
 - Every feature must work with all three fallbacks on the on-screen 61-key piano:
   **touchscreen (multi-touch, glissando), mouse click, and QWERTY** (see
-  `src/hooks/useQwertyKeyboard.ts`: `A W S E D F T G Y H U J K O L P ;` play a 17-key
-  span, `Z`/`X` shift octave).
+  `src/hooks/useQwertyKeyboard.ts`: virtual-piano layout, `Z`–`M` + `S D G H J` for the
+  lower octave, `Q`–`P` + `2 3 5 6 7 9 0` for the upper octave and a third, default
+  C3–E5; `-`/`=` or Left/Right arrows shift the octave; off in text fields and dialogs).
 - All input sources feed the same `noteOn(midi, velocity)` / `noteOff(midi)` path so
   Wait Mode and scoring do not care where a note came from.
 
