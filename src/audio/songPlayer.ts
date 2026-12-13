@@ -13,8 +13,10 @@ import { type PracticeResult, scoreRun } from '../lib/scoring'
  * The player only reads the unified `Song` schema. Transpose is applied before the
  * song reaches the player (see `transposeToC` in `lib/theory.ts`).
  *
- * Input from every source (touch, mouse, QWERTY, Web MIDI) arrives through
- * `noteOn(midi)`, so Wait Mode does not care where a note came from.
+ * Input from every source (touch, mouse, QWERTY, Web MIDI, microphone) arrives
+ * through `noteOn(midi)`, so Wait Mode does not care where a note came from. The one
+ * exception is leniency for the microphone (see `noteOn`), which hears one pitch at a
+ * time and can misjudge the octave.
  *
  * Practice helpers live here too, so every view sees the same clock:
  * - Count-in: four metronome beats before playback. From the top of the song the
@@ -82,6 +84,21 @@ export const TEMPO_MIN = 0.4
 export const TEMPO_MAX = 1.2
 /** Song seconds shown before the first note so it can fall in from the top. */
 export const LEAD_IN = 2
+/** Where a note came from. Only the microphone gets pitch-detection leniency. */
+export type InputSource = 'key' | 'mic'
+
+/** Same note, or one or two octaves away. */
+function sameOrOctave(a: number, b: number): boolean {
+  const d = Math.abs(a - b)
+  return d === 0 || d === 12 || d === 24
+}
+
+/** `heard` is a strong overtone of `due`: its octave, twelfth or double octave. */
+function isOvertone(heard: number, due: number): boolean {
+  const d = heard - due
+  return d === 12 || d === 19 || d === 24 || d === 28 || d === 31
+}
+
 /** Notes closer than this (song seconds) count as one chord for Wait Mode. */
 const CHORD_TOLERANCE = 0.04
 /** Wait Mode accepts a key this early (song seconds) before its note reaches the line. */
@@ -485,26 +502,43 @@ export class SongPlayer {
 
   // ---- Input ----------------------------------------------------------------
 
-  /** Every input source lands here (after it has already sounded the note). */
-  noteOn(midi: number): void {
+  /**
+   * Every input source lands here (after it has already sounded the note).
+   *
+   * `source: 'mic'` turns on pitch-detection leniency, so mic mistakes don't cost the
+   * player notes (a wrong key before the right one counts as a miss):
+   * - A note an octave or two away from the one due counts as that note.
+   * - Hearing any note of a chord counts the whole chord: one pitch at a time is all
+   *   the detector can hear.
+   * - A reading that is an overtone of a due note (its octave or twelfth) is ignored
+   *   rather than counted as a wrong key.
+   */
+  noteOn(midi: number, source: InputSource = 'key'): void {
     const notes = this.song.notes
+    const mic = source === 'mic'
     if (this.run && this.playing) this.run.presses++
     if (this.waitMode) {
       this.skipCompletedGroups()
       const g = this.groups[this.groupCursor]
       if (!g || g.time - this._time > EARLY_WINDOW) return
+      const open = g.indices.filter((i) => !this.played.has(i))
+      const matches = mic
+        ? open.some((i) => sameOrOctave(notes[i].midi, midi))
+          ? open
+          : []
+        : open.filter((i) => notes[i].midi === midi)
       // A key that is not in the chord at the line: the notes still to play need a retry.
-      if (this.run && this.playing && !this.isNearbyNote(midi, g.time)) {
-        for (const i of g.indices) if (!this.played.has(i)) this.run.fumbled.add(i)
+      if (
+        !matches.length &&
+        this.run &&
+        this.playing &&
+        !this.isNearbyNote(midi, g.time, mic) &&
+        !(mic && open.some((i) => isOvertone(midi, notes[i].midi)))
+      ) {
+        for (const i of open) this.run.fumbled.add(i)
       }
-      let matched = false
-      for (const i of g.indices) {
-        if (notes[i].midi === midi && !this.played.has(i)) {
-          this.played.add(i)
-          matched = true
-        }
-      }
-      if (!matched) return
+      if (!matches.length) return
+      for (const i of matches) this.played.add(i)
       if (this.groupDone(g)) {
         this.groupCursor++
         this.waiting = false
@@ -521,12 +555,23 @@ export class SongPlayer {
       const n = notes[i]
       if (n.startTime > this._time + HIT_WINDOW) break
       const dist = Math.abs(n.startTime - this._time)
-      if (n.midi === midi && this.active[n.hand] && !this.played.has(i) && dist <= bestDist) {
+      const same = mic ? sameOrOctave(n.midi, midi) : n.midi === midi
+      if (same && this.active[n.hand] && !this.played.has(i) && dist <= bestDist) {
         best = i
         bestDist = dist
       }
     }
-    if (best >= 0) this.played.add(best)
+    if (best < 0) return
+    this.played.add(best)
+    if (mic) {
+      // The rest of that chord, for the same reason as in Wait Mode.
+      const t = notes[best].startTime
+      for (let i = this.firstNoteAtOrAfter(t - CHORD_TOLERANCE); i < notes.length; i++) {
+        const n = notes[i]
+        if (n.startTime > t + CHORD_TOLERANCE) break
+        if (this.active[n.hand]) this.played.add(i)
+      }
+    }
   }
 
   /**
@@ -534,12 +579,12 @@ export class SongPlayer {
    * the line, its neighbours, or a note still held. Playing along with a muted hand
    * is not a mistake.
    */
-  private isNearbyNote(midi: number, time: number): boolean {
+  private isNearbyNote(midi: number, time: number, anyOctave = false): boolean {
     const notes = this.song.notes
     for (let i = this.firstNoteAtOrAfter(time - 8); i < notes.length; i++) {
       const n = notes[i]
       if (n.startTime > time + EARLY_WINDOW) break
-      if (n.midi !== midi) continue
+      if (anyOctave ? !sameOrOctave(n.midi, midi) : n.midi !== midi) continue
       if (Math.abs(n.startTime - time) <= EARLY_WINDOW) return true
       if (n.startTime <= this._time && this._time < n.startTime + n.duration) return true
     }

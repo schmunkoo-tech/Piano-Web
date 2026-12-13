@@ -55,6 +55,19 @@ export function useWebMidi({ onNoteOn, onNoteOff }: Options) {
     }
   }, [supported, bindInputs])
 
+  /** Stop listening (when another input mode is picked). Access can be re-used later. */
+  const disconnect = useCallback(() => {
+    const a = access.current
+    if (!a) return
+    a.onstatechange = null
+    a.inputs.forEach((input) => {
+      input.onmidimessage = null
+    })
+    access.current = null
+    setInputs([])
+    setStatus(supported ? 'idle' : 'unsupported')
+  }, [supported])
+
   useEffect(
     () => () => {
       access.current?.inputs.forEach((input) => {
@@ -64,5 +77,5 @@ export function useWebMidi({ onNoteOn, onNoteOff }: Options) {
     [],
   )
 
-  return { status, inputs, connect }
+  return { status, inputs, connect, disconnect }
 }

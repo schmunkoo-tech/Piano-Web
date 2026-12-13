@@ -1,22 +1,29 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Music2, TextQuote, Upload, Usb, Waves } from 'lucide-react'
+import { Music2, TextQuote, Upload, Waves } from 'lucide-react'
 import { PianoKeyboard } from './components/PianoKeyboard'
 import { PracticeToolbar } from './components/PracticeToolbar'
 import { TransportBar } from './components/TransportBar'
 import { type LibraryEntry, SongPicker } from './components/SongPicker'
 import { PerformanceSummary } from './components/PerformanceSummary'
 import { AddSongModal } from './components/AddSongModal'
+import { type InputMode, InputModeControl } from './components/InputModeControl'
 import { IconButton } from './components/ui/IconButton'
 import { SegmentedControl } from './components/ui/SegmentedControl'
 import { FallingNotesView } from './views/FallingNotesView'
 import { ChordsLyricsView } from './views/ChordsLyricsView'
 import { useQwertyKeyboard } from './hooks/useQwertyKeyboard'
 import { useWebMidi } from './hooks/useWebMidi'
+import { useMicInput } from './hooks/useMicInput'
 import { useSongPlayer, useSongTime } from './hooks/useSongPlayer'
 import { useSongLibrary } from './hooks/useSongLibrary'
 import { useSongProgress } from './hooks/useSongProgress'
 import { COUNT_IN_BEATS, activeHands } from './audio/songPlayer'
-import { noteOff as audioOff, noteOn as audioOn } from './audio/engine'
+import {
+  noteOff as audioOff,
+  noteOn as audioOn,
+  isAppSounding,
+  setAppSoundMuted,
+} from './audio/engine'
 import { isInC, transposeToC } from './lib/theory'
 import { midiToPitch } from './lib/notes'
 import { FULL_RANGE, focusRange, rangeLabel } from './lib/keyboardRange'
@@ -30,12 +37,21 @@ const SheetMusicView = lazy(() => import('./views/SheetMusicView'))
 type View = 'falling' | 'sheet' | 'chords'
 
 const ZOOM_STORAGE_KEY = 'piano-web:key-zoom'
+const MIC_SOUND_STORAGE_KEY = 'piano-web:mic-app-sound'
 
-function loadZoom(): boolean {
+function loadFlag(key: string): boolean {
   try {
-    return localStorage.getItem(ZOOM_STORAGE_KEY) === '1'
+    return localStorage.getItem(key) === '1'
   } catch {
     return false
+  }
+}
+
+function saveFlag(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? '1' : '0')
+  } catch {
+    // Private mode: the choice just isn't remembered.
   }
 }
 
@@ -100,16 +116,12 @@ export default function App() {
   )
 
   // Keyboard zoom: all 61 keys, or the 2–3 octaves the practiced hands use.
-  const [zoomed, setZoomed] = useState(loadZoom)
+  const [zoomed, setZoomed] = useState(() => loadFlag(ZOOM_STORAGE_KEY))
   const zoomRange = useMemo(() => focusRange(song, active), [song, active])
   const keyRange = zoomed ? zoomRange : FULL_RANGE
   const changeZoom = useCallback((on: boolean) => {
     setZoomed(on)
-    try {
-      localStorage.setItem(ZOOM_STORAGE_KEY, on ? '1' : '0')
-    } catch {
-      // Private mode: the choice just isn't remembered.
-    }
+    saveFlag(ZOOM_STORAGE_KEY, on)
   }, [])
 
   // Focus mode: full screen (where allowed), and while playing only the music,
@@ -130,7 +142,7 @@ export default function App() {
     [setFocus],
   )
 
-  // One path for every input source: touch, mouse, QWERTY, Web MIDI.
+  // One path for every input source: touch, mouse, QWERTY, Web MIDI (and the mic below).
   const noteOn = useCallback(
     (midi: number, velocity: number) => {
       audioOn(midi, velocity)
@@ -155,6 +167,39 @@ export default function App() {
   // Typing in the Add Song sheet must not play notes.
   const qwerty = useQwertyKeyboard({ onNoteOn: noteOn, onNoteOff: noteOff, enabled: !addOpen })
   const midi = useWebMidi({ onNoteOn: noteOn, onNoteOff: noteOff })
+
+  // Mic Mode: the real keyboard already makes the sound, so heard notes go straight
+  // to the player (Wait Mode, scoring) and light the key, without the app's synth.
+  const micNoteOn = useCallback((m: number) => player.noteOn(m, 'mic'), [player])
+  const micNoteOff = useCallback((m: number) => player.noteOff(m), [player])
+  const mic = useMicInput({ onNoteOn: micNoteOn, onNoteOff: micNoteOff, ignore: isAppSounding })
+  const [inputMode, setInputMode] = useState<InputMode>('touch')
+  const [micAppSound, setMicAppSound] = useState(() => loadFlag(MIC_SOUND_STORAGE_KEY))
+  const changeMicAppSound = useCallback((on: boolean) => {
+    setMicAppSound(on)
+    saveFlag(MIC_SOUND_STORAGE_KEY, on)
+  }, [])
+  const changeInputMode = (next: InputMode) => {
+    if (next === inputMode) {
+      // Tapping the picked segment again retries a failed source.
+      if (next === 'mic' && mic.status !== 'listening') void mic.start()
+      if (next === 'midi' && midi.status !== 'ready') void midi.connect()
+      return
+    }
+    if (inputMode === 'mic') mic.stop()
+    if (inputMode === 'midi') midi.disconnect()
+    if (next === 'mic') void mic.start()
+    if (next === 'midi') void midi.connect()
+    setInputMode(next)
+  }
+  // Keep the tablet's speakers quiet while listening, unless overridden.
+  useEffect(() => {
+    setAppSoundMuted(inputMode === 'mic' && !micAppSound)
+  }, [inputMode, micAppSound])
+  const keysDown = useMemo(
+    () => (mic.note === null || pressed.has(mic.note) ? pressed : new Set(pressed).add(mic.note)),
+    [pressed, mic.note],
+  )
 
   // Space toggles playback when focus is not on a control.
   useEffect(() => {
@@ -196,21 +241,10 @@ export default function App() {
     return map
   }, [guideKey])
 
-  const heldLabel = [...pressed]
+  const heldLabel = [...keysDown]
     .sort((a, b) => a - b)
     .map(midiToPitch)
     .join('  ')
-
-  const midiLabel =
-    midi.status === 'ready'
-      ? (midi.inputs[0] ?? 'MIDI ready')
-      : midi.status === 'connecting'
-        ? 'Connecting…'
-        : midi.status === 'denied'
-          ? 'MIDI blocked'
-          : midi.status === 'unsupported'
-            ? 'No Web MIDI'
-            : 'Connect MIDI'
 
   const keyLabel =
     transposed && song.key !== baseSong.key ? `${baseSong.key} → ${song.key}` : song.key
@@ -234,18 +268,27 @@ export default function App() {
           />
         </div>
 
-        <SegmentedControl label="View" segments={VIEWS} value={view} onChange={setView} />
+        {/* Icons only on tablets, to make room for the input picker (names stay for VoiceOver). */}
+        <div className="shrink-0">
+          <SegmentedControl
+            label="View"
+            segments={VIEWS}
+            value={view}
+            onChange={setView}
+            labelClassName="hidden min-[1500px]:inline"
+          />
+        </div>
 
-        <div className="flex flex-1 items-center justify-end gap-2">
-          <IconButton
-            label={midiLabel}
-            showLabel
-            labelClassName="hidden min-[1180px]:inline"
-            icon={<Usb />}
-            selected={midi.status === 'ready'}
-            tint="bg-success/20 text-success"
-            disabled={midi.status === 'unsupported' || midi.status === 'connecting'}
-            onPress={() => void midi.connect()}
+        <div className="flex shrink-0 items-center justify-end gap-2">
+          <InputModeControl
+            mode={inputMode}
+            onModeChange={changeInputMode}
+            mic={mic}
+            micAppSound={micAppSound}
+            onMicAppSoundChange={changeMicAppSound}
+            midiStatus={midi.status}
+            midiDevice={midi.inputs[0]}
+            onMidiConnect={() => void midi.connect()}
           />
           <IconButton
             label="Add song"
@@ -317,7 +360,7 @@ export default function App() {
           className="relative h-[30vh] min-h-[180px] shrink-0 bg-[#0b0b0c] px-1.5 pb-1.5 shadow-[inset_0_8px_12px_rgb(0_0_0/0.6)]"
         >
           <PianoKeyboard
-            pressed={pressed}
+            pressed={keysDown}
             guide={guide}
             showNoteNames={showNoteNames}
             range={keyRange}

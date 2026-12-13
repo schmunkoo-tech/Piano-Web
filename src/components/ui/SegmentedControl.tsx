@@ -13,6 +13,11 @@ interface SegmentedControlProps<T extends string> {
   onChange: (value: T) => void
   /** Tighter side padding, for many segments in a narrow popover. */
   compact?: boolean
+  /**
+   * Classes for the visible labels, e.g. `hidden min-[1180px]:inline` to show icons
+   * only on narrower screens. Each segment keeps its label as its accessible name.
+   */
+  labelClassName?: string
 }
 
 /** iPadOS-style segmented control with a spring-animated selection thumb. */
@@ -22,6 +27,7 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   compact = false,
+  labelClassName,
 }: SegmentedControlProps<T>) {
   const index = Math.max(
     0,
@@ -51,6 +57,8 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
+            aria-label={labelClassName ? s.label : undefined}
+            title={labelClassName ? s.label : undefined}
             // Pointer-down selection: no click delay.
             onPointerDown={(e) => {
               if (e.button === 0) onChange(s.value)
@@ -59,7 +67,7 @@ export function SegmentedControl<T extends string>({
               if (e.key === 'Enter' || e.key === ' ') onChange(s.value)
             }}
             className={[
-              'relative z-10 inline-flex min-h-11 items-center justify-center gap-2',
+              'relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center gap-2',
               compact ? 'px-2' : 'px-4',
               'text-subheadline font-semibold transition-colors duration-200',
               active ? 'text-label' : 'text-label-secondary hover:text-label',
@@ -70,7 +78,7 @@ export function SegmentedControl<T extends string>({
                 {s.icon}
               </span>
             )}
-            {s.label}
+            {labelClassName ? <span className={labelClassName}>{s.label}</span> : s.label}
           </button>
         )
       })}
