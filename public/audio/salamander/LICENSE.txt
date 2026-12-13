@@ -1,0 +1,6 @@
+Salamander Grand Piano V3 (Yamaha C5), by Alexander Holm.
+Licensed under Creative Commons Attribution 3.0: https://creativecommons.org/licenses/by/3.0/
+
+These 21 files (C2 to C7, sampled every minor third) are the MP3 versions published
+with Tone.js at https://tonejs.github.io/audio/salamander/, copied here unchanged so
+the app can serve and cache them for offline use.

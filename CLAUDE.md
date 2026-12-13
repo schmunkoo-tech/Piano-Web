@@ -113,5 +113,10 @@ interface Song {
 - Audio goes through `src/audio/engine.ts` (zero-lookahead Tone.js context).
   `unlockAudioOnFirstGesture()` in `main.tsx` unlocks it on the first touch/key;
   iPadOS will not start audio from a touch `pointerdown` alone.
+- Piano sound is a `Tone.Sampler` with the Salamander Grand Piano samples (CC-BY 3.0,
+  self-hosted in `public/audio/salamander/`, C2–C7 every minor third) → subtle reverb →
+  limiter. The old `PolySynth` stays as the fallback while samples load or if they
+  fail. `public/sw.js` caches the app and samples for offline use; its sample list
+  must match `SAMPLE_FILES` in `engine.ts`, and bump its `VERSION` to reset caches.
 - Keep heavy libraries (`opensheetmusicdisplay`, `@tonejs/midi`) lazily imported in
   the view/importer that needs them.

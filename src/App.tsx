@@ -8,6 +8,7 @@ import { PerformanceSummary } from './components/PerformanceSummary'
 import { AddSongModal } from './components/AddSongModal'
 import { type InputMode, InputModeControl } from './components/InputModeControl'
 import { IconButton } from './components/ui/IconButton'
+import { PianoLoadingIndicator } from './components/PianoLoadingIndicator'
 import { SegmentedControl } from './components/ui/SegmentedControl'
 import { FallingNotesView } from './views/FallingNotesView'
 import { ChordsLyricsView } from './views/ChordsLyricsView'
@@ -280,6 +281,7 @@ export default function App() {
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-2">
+          <PianoLoadingIndicator />
           <InputModeControl
             mode={inputMode}
             onModeChange={changeInputMode}
