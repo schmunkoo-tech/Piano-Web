@@ -234,3 +234,45 @@
     filter: drop-shadow(0 2px 4px rgb(0 0 0 / 0.4));
   }
 }
+
+/*
+ * Modal sheets (<dialog>): spring in, faster ease out. Transform + opacity only.
+ * `data-closing` plays the exit before the dialog is actually closed.
+ */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.96);
+  }
+}
+@keyframes sheet-out {
+  to {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes backdrop-out {
+  to {
+    opacity: 0;
+  }
+}
+@layer components {
+  .sheet-dialog {
+    animation: sheet-in 420ms var(--ease-spring) both;
+  }
+  .sheet-dialog[data-closing] {
+    animation: sheet-out 200ms var(--ease-out-quick) both;
+  }
+  .sheet-dialog::backdrop {
+    background: rgb(0 0 0 / 0.55);
+    animation: backdrop-in 300ms var(--ease-out-quick) both;
+  }
+  .sheet-dialog[data-closing]::backdrop {
+    animation: backdrop-out 200ms var(--ease-out-quick) both;
+  }
+}

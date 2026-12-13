@@ -3,6 +3,7 @@ import { Music2, TextQuote, Upload, Usb, Waves } from 'lucide-react'
 import { PianoKeyboard } from './components/PianoKeyboard'
 import { PracticeToolbar } from './components/PracticeToolbar'
 import { SongPicker } from './components/SongPicker'
+import { AddSongModal } from './components/AddSongModal'
 import { IconButton } from './components/ui/IconButton'
 import { SegmentedControl } from './components/ui/SegmentedControl'
 import { FallingNotesView } from './views/FallingNotesView'
@@ -10,6 +11,7 @@ import { ChordsLyricsView } from './views/ChordsLyricsView'
 import { useQwertyKeyboard } from './hooks/useQwertyKeyboard'
 import { useWebMidi } from './hooks/useWebMidi'
 import { useSongPlayer, useSongTime } from './hooks/useSongPlayer'
+import { useSongLibrary } from './hooks/useSongLibrary'
 import { activeHands } from './audio/songPlayer'
 import { noteOff as audioOff, noteOn as audioOn } from './audio/engine'
 import { isInC, transposeToC } from './lib/theory'
@@ -29,7 +31,21 @@ const VIEWS = [
 ] as const
 
 export default function App() {
-  const [baseSong, setBaseSong] = useState<Song>(starterSongs[0])
+  const library = useSongLibrary()
+  const [selectedSong, setBaseSong] = useState<Song>(starterSongs[0])
+  const [addOpen, setAddOpen] = useState(false)
+  // If the current song is deleted from the library, fall back to the first starter.
+  const baseSong =
+    selectedSong.id.startsWith('starter-') || library.songs.some((s) => s.song.id === selectedSong.id)
+      ? selectedSong
+      : starterSongs[0]
+  const songSections = useMemo(
+    () => [
+      { title: 'My Songs', songs: library.songs.map((s) => s.song) },
+      { title: 'Starter Songs', songs: starterSongs },
+    ],
+    [library.songs],
+  )
   const [transposed, setTransposed] = useState(false)
   const [view, setView] = useState<View>('falling')
   const [pressed, setPressed] = useState<ReadonlySet<number>>(() => new Set())
@@ -66,13 +82,14 @@ export default function App() {
     [player],
   )
 
-  const qwerty = useQwertyKeyboard({ onNoteOn: noteOn, onNoteOff: noteOff })
+  // Typing in the Add Song sheet must not play notes.
+  const qwerty = useQwertyKeyboard({ onNoteOn: noteOn, onNoteOff: noteOff, enabled: !addOpen })
   const midi = useWebMidi({ onNoteOn: noteOn, onNoteOff: noteOff })
 
   // Space toggles playback when focus is not on a control.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return
+      if (e.code !== 'Space' || e.repeat || addOpen) return
       const t = e.target as HTMLElement | null
       if (t && t !== document.body && t.closest('button, input, select, textarea, [role]')) return
       e.preventDefault()
@@ -80,7 +97,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [player])
+  }, [player, addOpen])
 
   // Keyboard targets: notes of active hands sounding right now, colored by hand.
   const guideSelect = useCallback(
@@ -130,7 +147,7 @@ export default function App() {
       <header className="glass relative z-20 flex items-center gap-4 rounded-sheet px-3 py-2">
         <div className="flex min-w-0 flex-1 items-center">
           <SongPicker
-            songs={starterSongs}
+            sections={songSections}
             current={baseSong}
             subtitle={`${song.artist} · ${keyLabel} · ${song.bpm} BPM · ${song.timeSignature.join('/')}`}
             onSelect={setBaseSong}
@@ -150,7 +167,13 @@ export default function App() {
             disabled={midi.status === 'unsupported' || midi.status === 'connecting'}
             onPress={() => void midi.connect()}
           />
-          <IconButton label="Add song" icon={<Upload />} />
+          <IconButton
+            label="Add song"
+            icon={<Upload />}
+            selected={addOpen}
+            aria-haspopup="dialog"
+            onPress={() => setAddOpen(true)}
+          />
         </div>
       </header>
 
@@ -209,6 +232,16 @@ export default function App() {
       <p className="sr-only" aria-live="polite">
         {heldLabel}
       </p>
+
+      <AddSongModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        starterSongs={starterSongs}
+        library={library}
+        currentId={baseSong.id}
+        onAdded={setBaseSong}
+        onSelect={setBaseSong}
+      />
     </div>
   )
 }

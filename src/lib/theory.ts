@@ -45,6 +45,53 @@ export function keyFifths(key: string): number {
   return (k.minor ? MINOR_FIFTHS : MAJOR_FIFTHS)[k.name] ?? 0
 }
 
+/** Key name for a circle-of-fifths position, e.g. (1, false) -> "G", (-3, true) -> "Cm". */
+export function keyFromFifths(fifths: number, minor: boolean): string {
+  const table = minor ? MINOR_FIFTHS : MAJOR_FIFTHS
+  const f = Math.max(-7, Math.min(7, Math.round(fifths)))
+  const name = Object.keys(table).find((k) => table[k] === f) ?? (minor ? 'A' : 'C')
+  return name + (minor ? 'm' : '')
+}
+
+// Krumhansl–Kessler key profiles (major / minor), indexed from the tonic.
+const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+const MAJOR_TONIC_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
+const MINOR_TONIC_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B']
+
+/**
+ * Best-guess key for files that carry no key signature (common in MIDI), from a
+ * duration-weighted pitch-class histogram correlated with the Krumhansl profiles.
+ */
+export function detectKey(notes: ReadonlyArray<{ midi: number; duration: number }>): string {
+  const hist = new Array<number>(12).fill(0)
+  for (const n of notes) hist[((n.midi % 12) + 12) % 12] += Math.max(0.05, n.duration)
+  if (hist.every((v) => v === 0)) return 'C'
+  const corr = (profile: number[], tonic: number) => {
+    const xs = hist
+    const ys = xs.map((_, i) => profile[(i - tonic + 12) % 12])
+    const mx = xs.reduce((a, b) => a + b, 0) / 12
+    const my = ys.reduce((a, b) => a + b, 0) / 12
+    let num = 0
+    let dx = 0
+    let dy = 0
+    for (let i = 0; i < 12; i++) {
+      num += (xs[i] - mx) * (ys[i] - my)
+      dx += (xs[i] - mx) ** 2
+      dy += (ys[i] - my) ** 2
+    }
+    return dx && dy ? num / Math.sqrt(dx * dy) : 0
+  }
+  let best = { score: -Infinity, key: 'C' }
+  for (let t = 0; t < 12; t++) {
+    const major = corr(MAJOR_PROFILE, t)
+    if (major > best.score) best = { score: major, key: MAJOR_TONIC_NAMES[t] }
+    const minor = corr(MINOR_PROFILE, t)
+    if (minor > best.score) best = { score: minor, key: `${MINOR_TONIC_NAMES[t]}m` }
+  }
+  return best.key
+}
+
 export function isInC(key: string): boolean {
   const k = parseKey(key)
   return k.minor ? k.tonic === 9 : k.tonic === 0
@@ -88,27 +135,49 @@ export function transposeChord(symbol: string, semitones: number): string {
 // ---------------------------------------------------------------------------
 // Transpose to C major / A minor
 
+/** Middle C. Transpose keeps the melody centered around it. */
+const MIDDLE_C = 60
+
 /**
  * Semitone shift that moves `song` into C major (or A minor for minor keys).
- * Picks the smallest move (−6…+5) unless the other direction keeps more notes on
- * the 61-key keyboard.
+ *
+ * The pitch-class move is fixed by the key; the octave is chosen so the melody's
+ * center (the median right-hand pitch, or of all notes when there is no right
+ * hand) lands as close to Middle C as possible. Candidates that would push more
+ * notes off the 61-key keyboard lose first; ties go to the smaller move. The whole
+ * song moves together, so the gap between the hands never changes.
  */
 export function shiftToC(song: Song): number {
   const k = parseKey(song.key)
   const target = k.minor ? 9 : 0
   let base = (((target - k.tonic) % 12) + 12) % 12
   if (base > 5) base -= 12
+  if (song.notes.length === 0) return base
+
   const outOfRange = (shift: number) =>
     song.notes.reduce(
       (n, note) =>
         n + (note.midi + shift < KEYBOARD_MIN_MIDI || note.midi + shift > KEYBOARD_MAX_MIDI ? 1 : 0),
       0,
     )
-  const options = [base, base > 0 ? base - 12 : base + 12]
+  const melody = song.notes.filter((n) => n.hand === 'right')
+  const center = median((melody.length ? melody : song.notes).map((n) => n.midi))
+  const distance = (shift: number) => Math.abs(center + shift - MIDDLE_C)
+
+  const options = [base - 24, base - 12, base, base + 12, base + 24]
   return options.reduce((best, s) => {
-    const diff = outOfRange(s) - outOfRange(best)
-    return diff < 0 || (diff === 0 && Math.abs(s) < Math.abs(best)) ? s : best
+    const range = outOfRange(s) - outOfRange(best)
+    if (range !== 0) return range < 0 ? s : best
+    const dist = distance(s) - distance(best)
+    if (dist !== 0) return dist < 0 ? s : best
+    return Math.abs(s) < Math.abs(best) ? s : best
   })
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }
 
 /**

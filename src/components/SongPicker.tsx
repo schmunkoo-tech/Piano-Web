@@ -2,8 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Check, ChevronDown, Piano } from 'lucide-react'
 import type { Song } from '../types/song'
 
-interface SongPickerProps {
+export interface SongSection {
+  title: string
   songs: readonly Song[]
+}
+
+interface SongPickerProps {
+  /** Grouped library, e.g. "My Songs" then "Starter Songs". Empty sections are hidden. */
+  sections: readonly SongSection[]
   current: Song
   /** Shown under the title, e.g. "Beethoven · C · 92 BPM · 4/4". */
   subtitle: string
@@ -11,7 +17,7 @@ interface SongPickerProps {
 }
 
 /** Song title button that opens a glass popover listing the library. */
-export function SongPicker({ songs, current, subtitle, onSelect }: SongPickerProps) {
+export function SongPicker({ sections, current, subtitle, onSelect }: SongPickerProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
@@ -72,44 +78,50 @@ export function SongPicker({ songs, current, subtitle, onSelect }: SongPickerPro
           id={menuId}
           role="menu"
           aria-label="Songs"
-          className="glass popover-in absolute top-full left-0 z-50 mt-2 w-80 origin-top-left rounded-card p-1.5"
+          className="glass popover-in absolute top-full left-0 z-50 mt-2 max-h-[min(520px,70vh)] w-80 origin-top-left overflow-y-auto overscroll-contain rounded-card p-1.5"
         >
-          <p className="px-3 pt-1.5 pb-1 text-footnote font-semibold text-label-secondary">
-            Starter Songs
-          </p>
-          {songs.map((s) => {
-            const selected = s.id === current.id
-            return (
-              <button
-                key={s.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selected}
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return
-                  onSelect(s)
-                  setOpen(false)
-                }}
-                onClick={(e) => {
-                  if (e.detail !== 0) return
-                  onSelect(s)
-                  setOpen(false)
-                }}
-                className="flex min-h-11 w-full items-center gap-3 rounded-control px-3 py-2 text-left hover:bg-fill-secondary"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-callout font-semibold">{s.title}</span>
-                  <span className="block truncate text-footnote text-label-secondary">
-                    {s.artist} · {s.key} · {s.bpm} BPM
-                  </span>
-                </span>
-                <Check
-                  aria-hidden
-                  className={`size-5 shrink-0 stroke-2 text-accent ${selected ? '' : 'invisible'}`}
-                />
-              </button>
-            )
-          })}
+          {sections
+            .filter((section) => section.songs.length > 0)
+            .map((section) => (
+              <div key={section.title} role="group" aria-label={section.title}>
+                <p className="px-3 pt-1.5 pb-1 text-footnote font-semibold text-label-secondary">
+                  {section.title}
+                </p>
+                {section.songs.map((s) => {
+                  const selected = s.id === current.id
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return
+                        onSelect(s)
+                        setOpen(false)
+                      }}
+                      onClick={(e) => {
+                        if (e.detail !== 0) return
+                        onSelect(s)
+                        setOpen(false)
+                      }}
+                      className="flex min-h-11 w-full items-center gap-3 rounded-control px-3 py-2 text-left hover:bg-fill-secondary"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-callout font-semibold">{s.title}</span>
+                        <span className="block truncate text-footnote text-label-secondary">
+                          {s.artist} · {s.key} · {s.bpm} BPM
+                        </span>
+                      </span>
+                      <Check
+                        aria-hidden
+                        className={`size-5 shrink-0 stroke-2 text-accent ${selected ? '' : 'invisible'}`}
+                      />
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
         </div>
       )}
     </div>

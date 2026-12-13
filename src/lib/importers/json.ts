@@ -1,5 +1,6 @@
 import type { Hand, Song, SongNote } from '../../types/song'
 import { midiToPitch, pitchToMidi } from '../notes'
+import { newId } from '../id'
 
 /**
  * Validate and normalize a pasted / AI-generated JSON playsheet into a `Song`.
@@ -21,7 +22,7 @@ export function parseSong(input: unknown): Song {
   notes.sort((a, b) => a.startTime - b.startTime || a.midi - b.midi)
 
   return {
-    id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
+    id: typeof raw.id === 'string' && raw.id ? raw.id : newId(),
     title,
     artist: typeof raw.artist === 'string' ? raw.artist : 'Unknown Artist',
     key: typeof raw.key === 'string' ? raw.key : 'C',
@@ -41,6 +42,8 @@ function normalizeNote(n: unknown, i: number): SongNote {
   }
   const startTime = num(n.startTime, `notes[${i}].startTime`)
   const duration = num(n.duration, `notes[${i}].duration`)
+  if (startTime < 0) throw new Error(`notes[${i}].startTime can't be negative.`)
+  if (duration <= 0) throw new Error(`notes[${i}].duration must be greater than 0.`)
   const hand: Hand = n.hand === 'left' || n.hand === 'right' ? n.hand : midi < 60 ? 'left' : 'right'
   return {
     pitch: midiToPitch(midi),
@@ -66,10 +69,23 @@ function parseTimeSignature(ts: unknown): [number, number] {
 
 function safeJson(text: string): unknown {
   try {
-    return JSON.parse(text)
-  } catch {
-    throw new Error('That is not valid JSON.')
+    return JSON.parse(extractJson(text))
+  } catch (e) {
+    const detail = e instanceof SyntaxError ? ` ${e.message}` : ''
+    throw new Error(`That is not valid JSON.${detail}`)
   }
+}
+
+/**
+ * AI chats often wrap the answer in a ```json fence or add a sentence around it.
+ * Keep only the outermost {...} object.
+ */
+export function extractJson(text: string): string {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)
+  const body = (fenced ? fenced[1] : text).trim()
+  const first = body.indexOf('{')
+  const last = body.lastIndexOf('}')
+  return first >= 0 && last > first ? body.slice(first, last + 1) : body
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
