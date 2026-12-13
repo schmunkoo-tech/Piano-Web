@@ -11,6 +11,10 @@ interface PianoKeyboardProps {
   showNoteNames?: boolean
   /** Visible white-key range. Omit for all 61 keys; a smaller range zooms in. */
   range?: KeyRange
+  /** Keys the laptop keyboard currently plays (midi → key label). Marked with a thin accent bar. */
+  qwerty?: ReadonlyMap<number, string>
+  /** Print the QWERTY letter on each mapped key. */
+  showQwertyHints?: boolean
   onNoteOn: (midi: number, velocity: number) => void
   onNoteOff: (midi: number) => void
 }
@@ -56,6 +60,8 @@ export const PianoKeyboard = memo(function PianoKeyboard({
   guide,
   showNoteNames = false,
   range = FULL_RANGE,
+  qwerty,
+  showQwertyHints = false,
   onNoteOn,
   onNoteOff,
 }: PianoKeyboardProps) {
@@ -130,17 +136,26 @@ export const PianoKeyboard = memo(function PianoKeyboard({
           active={pressed.has(midi)}
           guide={guide?.get(midi)}
           showName={showNoteNames}
+          qwerty={qwerty?.get(midi)}
+          showHint={showQwertyHints}
         />
       )),
-    [pressed, guide, showNoteNames],
+    [pressed, guide, showNoteNames, qwerty, showQwertyHints],
   )
 
   const blackKeys = useMemo(
     () =>
       BLACK_KEYS.map((midi) => (
-        <BlackKey key={midi} midi={midi} active={pressed.has(midi)} guide={guide?.get(midi)} />
+        <BlackKey
+          key={midi}
+          midi={midi}
+          active={pressed.has(midi)}
+          guide={guide?.get(midi)}
+          qwerty={qwerty?.get(midi)}
+          showHint={showQwertyHints}
+        />
       )),
-    [pressed, guide],
+    [pressed, guide, qwerty, showQwertyHints],
   )
 
   return (
@@ -186,23 +201,37 @@ const BLACK_GUIDE_BG: Record<Hand, string> = {
   right: 'bg-[color-mix(in_srgb,var(--color-hand-right)_70%,var(--color-key-black))]',
 }
 
+/** Thin accent bar under the felt: this key is on the laptop keyboard right now. */
+function QwertyMark() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-x-[18%] top-0 h-[3px] rounded-b-full bg-accent/80"
+    />
+  )
+}
+
 function WhiteKey({
   midi,
   active,
   guide,
   showName,
+  qwerty,
+  showHint,
 }: {
   midi: number
   active: boolean
   guide?: Hand
   showName: boolean
+  qwerty?: string
+  showHint: boolean
 }) {
   const isC = midi % 12 === 0
   return (
     <div
       data-midi={midi}
       data-active={active || undefined}
-      aria-label={midiToPitch(midi)}
+      aria-label={qwerty ? `${midiToPitch(midi)}, QWERTY ${qwerty}` : midiToPitch(midi)}
       className={[
         'relative flex flex-1 origin-top flex-col items-center justify-end rounded-b-[6px] pb-2',
         active ? 'bg-key-white-pressed' : guide ? WHITE_GUIDE_BG[guide] : 'bg-key-white',
@@ -213,6 +242,15 @@ function WhiteKey({
         'data-[active]:shadow-[inset_0_-2px_0_rgb(0_0_0/0.18)]',
       ].join(' ')}
     >
+      {qwerty && <QwertyMark />}
+      {qwerty && showHint && (
+        <kbd
+          aria-hidden
+          className="mb-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] px-0.5 font-sans text-caption leading-none font-semibold text-black/80 ring-1 ring-black/25"
+        >
+          {qwerty}
+        </kbd>
+      )}
       {guide && (
         <span
           aria-hidden
@@ -231,21 +269,42 @@ function WhiteKey({
   )
 }
 
-function BlackKey({ midi, active, guide }: { midi: number; active: boolean; guide?: Hand }) {
+function BlackKey({
+  midi,
+  active,
+  guide,
+  qwerty,
+  showHint,
+}: {
+  midi: number
+  active: boolean
+  guide?: Hand
+  qwerty?: string
+  showHint: boolean
+}) {
   return (
     <div
       data-midi={midi}
       data-active={active || undefined}
-      aria-label={midiToPitch(midi)}
+      aria-label={qwerty ? `${midiToPitch(midi)}, QWERTY ${qwerty}` : midiToPitch(midi)}
       style={{ left: `${blackKeyLeft(midi)}%`, width: `${BLACK_WIDTH}%` }}
       className={[
-        'absolute top-0 z-10 flex h-[62%] origin-top items-end justify-center rounded-b-[5px] pb-2',
+        'absolute top-0 z-10 flex h-[62%] origin-top flex-col items-center justify-end gap-1 rounded-b-[5px] pb-2',
         active ? 'bg-key-black-pressed' : guide ? BLACK_GUIDE_BG[guide] : 'bg-key-black',
         'shadow-[inset_0_-5px_0_rgb(255_255_255/0.08),0_3px_6px_rgb(0_0_0/0.5)]',
         'transition-[transform,background-color] duration-300 ease-spring',
         'data-[active]:scale-y-[0.98] data-[active]:duration-0',
       ].join(' ')}
     >
+      {qwerty && <QwertyMark />}
+      {qwerty && showHint && (
+        <kbd
+          aria-hidden
+          className="inline-flex h-[18px] min-w-[16px] items-center justify-center rounded-[5px] px-0.5 font-sans text-caption leading-none font-semibold text-white ring-1 ring-white/45"
+        >
+          {qwerty}
+        </kbd>
+      )}
       {guide && (
         <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${HAND_BG[guide]} ring-2 ring-white/70`} />
       )}

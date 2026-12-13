@@ -9,6 +9,7 @@ import { AddSongModal } from './components/AddSongModal'
 import { type InputMode, InputModeControl } from './components/InputModeControl'
 import { IconButton } from './components/ui/IconButton'
 import { PianoLoadingIndicator } from './components/PianoLoadingIndicator'
+import { QwertyControl } from './components/QwertyControl'
 import { SegmentedControl } from './components/ui/SegmentedControl'
 import { FallingNotesView } from './views/FallingNotesView'
 import { ChordsLyricsView } from './views/ChordsLyricsView'
@@ -39,6 +40,7 @@ type View = 'falling' | 'sheet' | 'chords'
 
 const ZOOM_STORAGE_KEY = 'piano-web:key-zoom'
 const MIC_SOUND_STORAGE_KEY = 'piano-web:mic-app-sound'
+const QWERTY_HINTS_STORAGE_KEY = 'piano-web:qwerty-hints'
 
 function loadFlag(key: string): boolean {
   try {
@@ -167,6 +169,11 @@ export default function App() {
 
   // Typing in the Add Song sheet must not play notes.
   const qwerty = useQwertyKeyboard({ onNoteOn: noteOn, onNoteOff: noteOff, enabled: !addOpen })
+  const [qwertyHints, setQwertyHints] = useState(() => loadFlag(QWERTY_HINTS_STORAGE_KEY))
+  const changeQwertyHints = useCallback((on: boolean) => {
+    setQwertyHints(on)
+    saveFlag(QWERTY_HINTS_STORAGE_KEY, on)
+  }, [])
   const midi = useWebMidi({ onNoteOn: noteOn, onNoteOff: noteOff })
 
   // Mic Mode: the real keyboard already makes the sound, so heard notes go straight
@@ -349,9 +356,16 @@ export default function App() {
           <WaitBanner waiting={snapshot.waiting} pending={snapshot.pending} />
           <CountInOverlay beat={snapshot.countInBeat} />
           {!chromeHidden && (
-            <p className="glass pointer-events-none absolute right-3 bottom-3 hidden rounded-full px-3 py-1 text-footnote text-label-secondary xl:block">
-              Keys A–; · Octave Z/X · C{Math.floor(qwerty.baseMidi / 12) - 1}
-            </p>
+            <QwertyControl
+              baseMidi={qwerty.baseMidi}
+              topMidi={qwerty.topMidi}
+              canShiftDown={qwerty.canShiftDown}
+              canShiftUp={qwerty.canShiftUp}
+              onShift={qwerty.shiftOctave}
+              showHints={qwertyHints}
+              onShowHintsChange={changeQwertyHints}
+              forceVisible={qwerty.used}
+            />
           )}
         </main>
 
@@ -366,6 +380,8 @@ export default function App() {
             guide={guide}
             showNoteNames={showNoteNames}
             range={keyRange}
+            qwerty={qwerty.mapped}
+            showQwertyHints={qwertyHints}
             onNoteOn={noteOn}
             onNoteOff={noteOff}
           />
