@@ -5,6 +5,9 @@ import { parseSong } from './importers/json'
  * Songs the user added (uploaded or pasted), persisted in localStorage next to the
  * built-in starter songs. Stored songs are re-validated through `parseSong()` on
  * load, so a hand-edited or stale entry can't break the app.
+ *
+ * With cloud sync on (see `cloudSongs.ts`) this is the offline cache of the shared
+ * `songs` table, plus any song still waiting to upload.
  */
 
 export interface LibrarySong {
@@ -12,6 +15,11 @@ export interface LibrarySong {
   source: Exclude<SongSource, 'builtin'>
   /** Epoch ms. */
   addedAt: number
+  /**
+   * True once the song is in the shared cloud table. False (or missing, for songs
+   * saved before cloud sync existed) means it lives only on this device so far.
+   */
+  synced?: boolean
 }
 
 const STORAGE_KEY = 'piano-web.library.v1'
@@ -34,6 +42,7 @@ export function loadLibrary(): LibrarySong[] {
         song: parseSong(e.song),
         source,
         addedAt: typeof e.addedAt === 'number' ? e.addedAt : 0,
+        synced: e.synced === true,
       })
     } catch {
       // Skip an unreadable entry rather than losing the whole library.

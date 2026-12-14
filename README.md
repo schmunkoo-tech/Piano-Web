@@ -41,3 +41,27 @@ or a Web MIDI keyboard (Chrome/Edge). See `CLAUDE.md` for design and data rules.
 - **Transpose to C Major** shifts notes, chord badges and keyboard targets into
   C major (or A minor) by the smallest move, without losing your place.
 - `Space` plays / pauses.
+
+## Cloud song sync (optional)
+
+Songs added with **Add Song** can be shared across devices through a Supabase table,
+so a song added on a PC shows up on the tablet the next time the app opens (or comes
+back to the foreground). Without the settings below, songs stay in each browser's
+localStorage as before.
+
+1. Create a Supabase project, open **SQL Editor > New query**, paste
+   [`supabase/schema.sql`](supabase/schema.sql) and press **Run**.
+2. Set these environment variables (Vercel: **Settings > Environment Variables**,
+   local dev: `.env.local`, see `.env.example`), then redeploy:
+   - `VITE_SUPABASE_URL`: the Project URL
+   - `VITE_SUPABASE_ANON_KEY`: the anon or publishable key (never the secret key)
+   - `VITE_ADMIN_PIN`: optional PIN for adding and deleting songs
+
+**Admin PIN.** Playing and browsing never need it. Adding and deleting songs do. With
+`VITE_ADMIN_PIN` unset, each device picks its own PIN the first time.
+
+**Trade-off, on purpose.** This is a family-sized setup, not a secure one: the anon key
+and `VITE_ADMIN_PIN` are both readable in the public JavaScript, and the table lets
+anyone holding the anon key read, add and delete songs. The PIN stops accidental taps,
+not a determined person. To harden it later, drop the insert/delete policies and add
+songs through a Postgres function that checks a PIN stored only in the database.

@@ -13,23 +13,29 @@ import {
   Braces,
   Check,
   ClipboardPaste,
+  Cloud,
+  CloudOff,
   Copy,
   Download,
   FileCode2,
   FileMusic,
   FolderOpen,
   LoaderCircle,
+  Lock,
+  LockOpen,
   Minus,
   Music2,
   Piano,
   Plus,
+  RefreshCw,
   Trash2,
   TriangleAlert,
   Upload,
   X,
 } from 'lucide-react'
 import type { Song } from '../types/song'
-import type { SongLibrary } from '../hooks/useSongLibrary'
+import type { CloudState, SongLibrary } from '../hooks/useSongLibrary'
+import { type AdminPin, useAdminPin } from '../hooks/useAdminPin'
 import type { LibrarySong } from '../lib/songLibrary'
 import { parseSong } from '../lib/importers/json'
 import { promptTemplate } from '../lib/importers/promptTemplate'
@@ -48,6 +54,7 @@ import { IconButton } from './ui/IconButton'
 import { SegmentedControl } from './ui/SegmentedControl'
 import { Switch } from './ui/Switch'
 import { SongPreview } from './SongPreview'
+import { AdminPinDialog } from './AdminPinDialog'
 
 type Tab = 'upload' | 'json' | 'library'
 
@@ -68,6 +75,9 @@ interface AddSongModalProps {
   /** Pick a song from the Library tab. */
   onSelect: (song: Song) => void
 }
+
+/** Runs `then` straight away when the Admin PIN is unlocked, else asks for it first. */
+type RequireAdmin = (reason: string, then: () => void) => void
 
 /** A ready-to-add song from one of the tabs, or why it isn't ready. */
 type Draft =
@@ -133,14 +143,27 @@ function SheetBody({
   onAdded,
   onSelect,
 }: AddSongModalProps) {
-  const [tab, setTab] = useState<Tab>('upload')
+  // Adding and deleting need the Admin PIN; browsing and playing never do.
+  const admin = useAdminPin()
+  const [pinRequest, setPinRequest] = useState<{ reason: string; then: () => void } | null>(null)
+  const requireAdmin = useCallback<RequireAdmin>(
+    (reason, then) => {
+      if (admin.unlocked) then()
+      else setPinRequest({ reason, then })
+    },
+    [admin.unlocked],
+  )
+
+  // Locked: open on the Library, where everything can still be played.
+  const [tab, setTab] = useState<Tab>(() => (admin.unlocked ? 'upload' : 'library'))
   const [uploadDraft, setUploadDraft] = useState<Draft>({ state: 'empty' })
   const [jsonDraft, setJsonDraft] = useState<Draft>({ state: 'empty' })
   const [saveError, setSaveError] = useState('')
   const draft = tab === 'upload' ? uploadDraft : tab === 'json' ? jsonDraft : null
+  const addLocked = tab !== 'library' && !admin.unlocked
 
   const save = () => {
-    if (draft?.state !== 'ready') return
+    if (draft?.state !== 'ready' || !admin.unlocked) return
     const { song } = fitToKeyboard(draft.song)
     const stored = { ...song, id: newId() }
     try {
@@ -166,7 +189,7 @@ function SheetBody({
               Done
             </TextButton>
           ) : (
-            <TextButton onClick={save} strong disabled={draft?.state !== 'ready'}>
+            <TextButton onClick={save} strong disabled={draft?.state !== 'ready' || !admin.unlocked}>
               Add
             </TextButton>
           )}
@@ -196,11 +219,17 @@ function SheetBody({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+        {addLocked && (
+          <LockedPanel
+            setupNeeded={admin.setupNeeded}
+            onUnlock={() => requireAdmin('to add songs', () => {})}
+          />
+        )}
         {/* Tabs stay mounted so switching back keeps a half-finished import. */}
-        <div hidden={tab !== 'upload'}>
+        <div hidden={tab !== 'upload' || addLocked}>
           <UploadTab onDraft={setUploadDraft} />
         </div>
-        <div hidden={tab !== 'json'}>
+        <div hidden={tab !== 'json' || addLocked}>
           <JsonTab onDraft={setJsonDraft} />
         </div>
         {tab === 'library' && (
@@ -208,6 +237,8 @@ function SheetBody({
             starterSongs={starterSongs}
             library={library}
             currentId={currentId}
+            admin={admin}
+            requireAdmin={requireAdmin}
             onSelect={(s) => {
               onSelect(s)
               onClose()
@@ -215,6 +246,40 @@ function SheetBody({
           />
         )}
       </div>
+
+      <AdminPinDialog
+        open={pinRequest !== null}
+        admin={admin}
+        reason={pinRequest?.reason ?? ''}
+        onCancel={() => setPinRequest(null)}
+        onUnlocked={() => {
+          pinRequest?.then()
+          setPinRequest(null)
+        }}
+      />
+    </div>
+  )
+}
+
+/** Shown on Upload File / Paste AI JSON while the Admin PIN is locked. */
+function LockedPanel({ setupNeeded, onUnlock }: { setupNeeded: boolean; onUnlock: () => void }) {
+  return (
+    <div className="flex h-72 flex-col items-center justify-center gap-3 rounded-card bg-surface-raised/50 px-6 text-center">
+      <Lock aria-hidden className="size-11 stroke-[1.75] text-label-secondary" />
+      <div>
+        <p className="text-body font-semibold">Adding songs needs the Admin PIN</p>
+        <p className="mt-1 text-subheadline text-label-secondary">
+          Every song can be played without it. Browse them in the Library tab.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onUnlock}
+        className="pressable inline-flex min-h-11 items-center gap-2 rounded-control bg-accent px-5 text-subheadline font-semibold text-white"
+      >
+        <LockOpen aria-hidden className="size-5 stroke-[1.9]" />
+        {setupNeeded ? 'Create Admin PIN' : 'Enter PIN'}
+      </button>
     </div>
   )
 }
@@ -596,33 +661,72 @@ function LibraryTab({
   starterSongs,
   library,
   currentId,
+  admin,
+  requireAdmin,
   onSelect,
 }: {
   starterSongs: readonly Song[]
   library: SongLibrary
   currentId: string
+  admin: AdminPin
+  requireAdmin: RequireAdmin
   onSelect: (song: Song) => void
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const mine = [...library.songs].sort((a, b) => b.addedAt - a.addedAt)
+  const cloudOn = library.cloud.status !== 'off'
 
-  const remove = (id: string) => {
+  const remove = async (id: string) => {
+    setError('')
+    setDeletingId(id)
     try {
-      library.remove(id)
+      await library.remove(id)
       setConfirmId(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setDeletingId(null)
     }
   }
 
   return (
     <div className="flex flex-col gap-4">
+      <Group title="Sharing" flush>
+        <CloudRow cloud={library.cloud} onSync={() => void library.sync()} />
+        <div className="flex min-h-14 items-center gap-3 py-1.5 pr-2 pl-3">
+          <StatusIcon>{admin.unlocked ? <LockOpen /> : <Lock />}</StatusIcon>
+          <span className="min-w-0 flex-1">
+            <span className="block text-callout font-semibold">
+              Admin {admin.unlocked ? 'Unlocked' : 'Locked'}
+            </span>
+            <span className="block text-footnote text-label-secondary">
+              {admin.unlocked
+                ? 'Adding and deleting songs is allowed until you lock or close the app.'
+                : 'Anyone can play. Adding and deleting songs need the PIN.'}
+            </span>
+          </span>
+          {admin.unlocked ? (
+            <IconButton label="Lock" showLabel icon={<Lock />} onPress={admin.lock} />
+          ) : (
+            <IconButton
+              label={admin.setupNeeded ? 'Create PIN' : 'Unlock'}
+              showLabel
+              icon={<LockOpen />}
+              onClick={() => requireAdmin('to add and delete songs', () => {})}
+            />
+          )}
+        </div>
+      </Group>
+
       {error && <ErrorNote message={error} />}
-      <Group title={`My Songs (${mine.length})`} flush>
+      <Group title={`${cloudOn ? 'Shared Songs' : 'My Songs'} (${mine.length})`} flush>
         {mine.length === 0 ? (
           <p className="px-3 py-4 text-subheadline text-label-secondary">
-            Songs you upload or paste are saved in this browser and show up here.
+            {cloudOn
+              ? 'Songs you upload or paste are shared with every device that opens this app.'
+              : 'Songs you upload or paste are saved in this browser and show up here.'}
           </p>
         ) : (
           mine.map((entry) => (
@@ -630,7 +734,9 @@ function LibraryTab({
               key={entry.song.id}
               song={entry.song}
               icon={entry.source === 'midi' ? <FileMusic /> : entry.source === 'musicxml' ? <FileCode2 /> : <Braces />}
-              detail={`${sourceName(entry.source)} · added ${new Date(entry.addedAt).toLocaleDateString()}`}
+              detail={`${sourceName(entry.source)} · added ${new Date(entry.addedAt).toLocaleDateString()}${
+                cloudOn && !entry.synced ? ' · not uploaded yet' : ''
+              }`}
               current={entry.song.id === currentId}
               onSelect={() => onSelect(entry.song)}
             >
@@ -643,11 +749,16 @@ function LibraryTab({
                 <>
                   <button
                     type="button"
-                    onClick={() => remove(entry.song.id)}
-                    className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-control bg-danger px-3 text-subheadline font-semibold text-white"
+                    onClick={() => void remove(entry.song.id)}
+                    disabled={deletingId === entry.song.id}
+                    className="pressable inline-flex min-h-11 items-center gap-1.5 rounded-control bg-danger px-3 text-subheadline font-semibold text-white disabled:opacity-60"
                   >
-                    <Trash2 aria-hidden className="size-4 stroke-2" />
-                    Delete
+                    {deletingId === entry.song.id ? (
+                      <LoaderCircle aria-hidden className="size-4 animate-spin stroke-2" />
+                    ) : (
+                      <Trash2 aria-hidden className="size-4 stroke-2" />
+                    )}
+                    {deletingId === entry.song.id ? 'Deleting…' : cloudOn ? 'Delete Everywhere' : 'Delete'}
                   </button>
                   <IconButton label="Keep song" icon={<X />} onPress={() => setConfirmId(null)} />
                 </>
@@ -656,7 +767,10 @@ function LibraryTab({
                   label={`Delete ${entry.song.title}`}
                   icon={<Trash2 />}
                   className="text-danger"
-                  onPress={() => setConfirmId(entry.song.id)}
+                  // Click, not pointerdown: the PIN field can then raise the iPad keyboard.
+                  onClick={() =>
+                    requireAdmin(`to delete “${entry.song.title}”`, () => setConfirmId(entry.song.id))
+                  }
                 />
               )}
             </SongRow>
@@ -679,6 +793,68 @@ function LibraryTab({
         ))}
       </Group>
     </div>
+  )
+}
+
+function CloudRow({ cloud, onSync }: { cloud: CloudState; onSync: () => void }) {
+  const time = (t: number | undefined) =>
+    t ? new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
+  let icon: ReactNode = <Cloud />
+  let title = 'Cloud Sync On'
+  let detail = ''
+  switch (cloud.status) {
+    case 'off':
+      icon = <CloudOff />
+      title = 'Cloud Sync Off'
+      detail = 'Songs stay in this browser. Add the Supabase settings to share them.'
+      break
+    case 'syncing':
+      icon = <RefreshCw className="animate-spin" />
+      detail = 'Checking for new songs…'
+      break
+    case 'synced':
+      detail = `Up to date · checked ${time(cloud.lastSyncedAt)}`
+      break
+    case 'error':
+      icon = <CloudOff />
+      title = 'Cloud Sync Problem'
+      detail = cloud.lastSyncedAt
+        ? `${cloud.message} Last synced ${time(cloud.lastSyncedAt)}.`
+        : cloud.message
+      break
+  }
+  return (
+    <div className="flex min-h-14 items-center gap-3 border-b border-separator py-1.5 pr-2 pl-3">
+      <StatusIcon warn={cloud.status === 'error'}>{icon}</StatusIcon>
+      <span className="min-w-0 flex-1">
+        <span className="block text-callout font-semibold">{title}</span>
+        <span role="status" className="block text-footnote text-label-secondary">
+          {detail}
+        </span>
+      </span>
+      {cloud.status !== 'off' && (
+        <IconButton
+          label="Sync Now"
+          showLabel
+          icon={<RefreshCw />}
+          disabled={cloud.status === 'syncing'}
+          onPress={onSync}
+        />
+      )}
+    </div>
+  )
+}
+
+function StatusIcon({ children, warn }: { children: ReactNode; warn?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`inline-flex size-9 shrink-0 items-center justify-center rounded-[9px] [&>svg]:size-5 [&>svg]:stroke-[1.9] ${
+        warn ? 'bg-warning/20 text-warning' : 'bg-fill-secondary text-label-secondary'
+      }`}
+    >
+      {children}
+    </span>
   )
 }
 

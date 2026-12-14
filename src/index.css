@@ -226,6 +226,25 @@
   animation: beat-pop 260ms var(--ease-spring-bouncy) both;
 }
 
+/* Wrong passcode: the iOS side-to-side shake (transform only). */
+@keyframes pin-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-8px);
+  }
+  40%,
+  80% {
+    transform: translateX(8px);
+  }
+}
+@utility pin-shake {
+  animation: pin-shake 360ms var(--ease-out-quick) both;
+}
+
 /*
  * iOS-style slider. The thumb looks 28px but its hit box is 44×44 (transparent
  * border, background clipped to the padding box). `--fill` sets the tinted track.

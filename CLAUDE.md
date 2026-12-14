@@ -108,7 +108,24 @@ interface Song {
 - All input sources feed the same `noteOn(midi, velocity)` / `noteOff(midi)` path so
   Wait Mode and scoring do not care where a note came from.
 
-## 5. Code conventions
+## 5. Cloud song sync (optional) and Admin PIN
+
+- `src/lib/supabase.ts` builds a lazily imported Supabase client from
+  `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY`. Missing either, sync is off and the
+  library is localStorage-only. Never require Supabase for any feature.
+- `src/lib/cloudSongs.ts` talks to the `songs` table (schema and RLS in
+  `supabase/schema.sql`): columns `id, title, artist, key, bpm, time_signature,
+  data jsonb, created_at`, where `data` is the full `Song` plus `source`. Rows go
+  through `parseSong()` on the way in, like every other source.
+- `useSongLibrary` keeps localStorage as the offline cache. With sync on, the cloud is
+  the source of truth: fetched on load, on return to the foreground and when back
+  online; adds save locally then upload (`synced` flag); deletes hit the cloud first.
+- Adding and deleting songs are gated by the Admin PIN (`src/lib/adminPin.ts`,
+  `AdminPinDialog`): `VITE_ADMIN_PIN`, or a per-device PIN when unset. Browsing and
+  playing must never ask for it. It guards against accidental taps only: the PIN and
+  anon key are public in the bundle, and the table's policies are open.
+
+## 6. Code conventions
 
 - Function components + hooks, strict TypeScript, no `any`.
 - Audio goes through `src/audio/engine.ts` (zero-lookahead Tone.js context).

@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "@tonejs/midi": "^2.0.28",
     "lucide-react": "^1.91.0",
     "opensheetmusicdisplay": "^3.0.0",
