@@ -8,13 +8,14 @@ import { PerformanceSummary } from './components/PerformanceSummary'
 import { AddSongModal } from './components/AddSongModal'
 import { type InputMode, InputModeControl, type MicVerdict } from './components/InputModeControl'
 import { SettingsPopover } from './components/SettingsPopover'
+import { MetronomeControl } from './components/MetronomeControl'
 import { IconButton } from './components/ui/IconButton'
 import { PianoLoadingIndicator } from './components/PianoLoadingIndicator'
 import { QwertyControl } from './components/QwertyControl'
 import { SegmentedControl } from './components/ui/SegmentedControl'
 import { FallingNotesView } from './views/FallingNotesView'
 import { ChordsLyricsView } from './views/ChordsLyricsView'
-import { useQwertyKeyboard } from './hooks/useQwertyKeyboard'
+import { isInDialog, isTypingTarget, useQwertyKeyboard } from './hooks/useQwertyKeyboard'
 import { useWebMidi } from './hooks/useWebMidi'
 import { useMicInput } from './hooks/useMicInput'
 import { useSongPlayer, useSongTime } from './hooks/useSongPlayer'
@@ -42,6 +43,8 @@ type View = 'falling' | 'sheet' | 'chords'
 const ZOOM_STORAGE_KEY = 'piano-web:key-zoom'
 const MIC_SOUND_STORAGE_KEY = 'piano-web:mic-app-sound'
 const QWERTY_HINTS_STORAGE_KEY = 'piano-web:qwerty-hints'
+/** QWERTY Piano mode; on unless turned off ("0"), so existing players keep it. */
+const QWERTY_PIANO_STORAGE_KEY = 'piano-web:qwerty-piano'
 /** Mic right / wrong feedback stays up this long after the note ends. */
 const VERDICT_LINGER_MS = 900
 
@@ -50,6 +53,14 @@ function loadFlag(key: string): boolean {
     return localStorage.getItem(key) === '1'
   } catch {
     return false
+  }
+}
+
+function loadFlagDefaultOn(key: string): boolean {
+  try {
+    return localStorage.getItem(key) !== '0'
+  } catch {
+    return true
   }
 }
 
@@ -170,8 +181,20 @@ export default function App() {
     [player],
   )
 
+  // QWERTY Piano mode: letter keys play notes. Off, R and W are free for shortcuts.
+  const [qwertyOn, setQwertyOn] = useState(() => loadFlagDefaultOn(QWERTY_PIANO_STORAGE_KEY))
+  const qwertyOnRef = useRef(qwertyOn)
+  const changeQwertyOn = useCallback((on: boolean) => {
+    qwertyOnRef.current = on
+    setQwertyOn(on)
+    saveFlag(QWERTY_PIANO_STORAGE_KEY, on)
+  }, [])
   // Typing in the Add Song sheet must not play notes.
-  const qwerty = useQwertyKeyboard({ onNoteOn: noteOn, onNoteOff: noteOff, enabled: !addOpen })
+  const qwerty = useQwertyKeyboard({
+    onNoteOn: noteOn,
+    onNoteOff: noteOff,
+    enabled: !addOpen && qwertyOn,
+  })
   const [qwertyHints, setQwertyHints] = useState(() => loadFlag(QWERTY_HINTS_STORAGE_KEY))
   const changeQwertyHints = useCallback((on: boolean) => {
     setQwertyHints(on)
@@ -238,7 +261,10 @@ export default function App() {
     [pressed, mic.note],
   )
 
-  // Space toggles playback when focus is not on a control.
+  // Desktop shortcuts, off while typing or in a dialog:
+  //   Space  play / pause (unless a focused control uses Space itself)
+  //   R      restart            W  toggle Wait Mode
+  // In QWERTY Piano mode R and W play notes, so there it takes Shift+R / Shift+W.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && focusRef.current && !addOpen) {
@@ -246,11 +272,22 @@ export default function App() {
         exitFullscreen()
         return
       }
-      if (e.code !== 'Space' || e.repeat || addOpen) return
-      const t = e.target as HTMLElement | null
-      if (t && t !== document.body && t.closest('button, input, select, textarea, [role]')) return
+      if (addOpen || e.metaKey || e.ctrlKey || e.altKey) return
+      if (isTypingTarget(e.target) || isInDialog(e.target)) return
+      if (e.code === 'Space') {
+        if (e.repeat) return
+        const t = e.target as HTMLElement | null
+        if (t && t !== document.body && t.closest('button, input, select, textarea, [role]')) return
+        e.preventDefault()
+        player.toggle()
+        return
+      }
+      if (e.code !== 'KeyR' && e.code !== 'KeyW') return
+      if (qwertyOnRef.current && !e.shiftKey) return
       e.preventDefault()
-      player.toggle()
+      if (e.repeat) return
+      if (e.code === 'KeyR') player.restart()
+      else player.setWaitMode(!player.getSnapshot().waitMode)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -360,10 +397,16 @@ export default function App() {
           showNoteNames={showNoteNames}
           onShowNoteNamesChange={setShowNoteNames}
           trailing={
-            <SettingsPopover
-              progress={songProgress.progress}
-              onResetProgress={songProgress.resetProgress}
-            />
+            <>
+              <MetronomeControl
+                songBpm={song.bpm * snapshot.tempo}
+                songBeats={song.timeSignature[0]}
+              />
+              <SettingsPopover
+                progress={songProgress.progress}
+                onResetProgress={songProgress.resetProgress}
+              />
+            </>
           }
         />
       )}
@@ -402,6 +445,8 @@ export default function App() {
           <CountInOverlay beat={snapshot.countInBeat} />
           {!chromeHidden && (
             <QwertyControl
+              enabled={qwertyOn}
+              onEnabledChange={changeQwertyOn}
               baseMidi={qwerty.baseMidi}
               topMidi={qwerty.topMidi}
               canShiftDown={qwerty.canShiftDown}
@@ -425,8 +470,8 @@ export default function App() {
             guide={guide}
             showNoteNames={showNoteNames}
             range={keyRange}
-            qwerty={qwerty.mapped}
-            showQwertyHints={qwertyHints}
+            qwerty={qwertyOn ? qwerty.mapped : undefined}
+            showQwertyHints={qwertyOn && qwertyHints}
             onNoteOn={noteOn}
             onNoteOff={noteOff}
           />

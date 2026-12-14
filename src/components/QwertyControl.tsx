@@ -1,8 +1,11 @@
-import { Keyboard, Minus, Plus } from 'lucide-react'
+import { Keyboard, Minus, Plus, Type } from 'lucide-react'
 import { IconButton } from './ui/IconButton'
 import { midiToPitch } from '../lib/notes'
 
 interface QwertyControlProps {
+  /** QWERTY piano mode: letter keys play notes. Off frees R / W for shortcuts. */
+  enabled: boolean
+  onEnabledChange: (on: boolean) => void
   baseMidi: number
   topMidi: number
   canShiftDown: boolean
@@ -15,11 +18,14 @@ interface QwertyControlProps {
 }
 
 /**
- * Laptop-keyboard controls on the piano bar: octave shift (also `-` / `=`), the
- * mapped range, and the "Show QWERTY Hints" toggle. Shown on devices with a mouse or
+ * Laptop-keyboard controls on the piano bar: the QWERTY Piano on/off toggle, octave
+ * shift (also `-` / `=`), the mapped range, and the "Show QWERTY Hints" toggle.
+ * With QWERTY Piano off, R and W work as Restart and Wait Mode shortcuts. Shown on devices with a mouse or
  * trackpad, or once a QWERTY key has been played (an iPad with a hardware keyboard).
  */
 export function QwertyControl({
+  enabled,
+  onEnabledChange,
   baseMidi,
   topMidi,
   canShiftDown,
@@ -39,35 +45,50 @@ export function QwertyControl({
       }`}
     >
       <IconButton
-        label="QWERTY octave down (−)"
-        icon={<Minus />}
-        className="px-0"
-        disabled={!canShiftDown}
-        onPress={() => onShift(-1)}
-      />
-      <span
-        className="min-w-[4.5rem] text-center text-footnote font-semibold text-label tabular-nums"
-        aria-live="polite"
-        title="Notes played by Z–M and Q–P"
-      >
-        <span className="sr-only">QWERTY keys play </span>
-        {range}
-      </span>
-      <IconButton
-        label="QWERTY octave up (=)"
-        icon={<Plus />}
-        className="px-0"
-        disabled={!canShiftUp}
-        onPress={() => onShift(1)}
-      />
-      <IconButton
-        label="Show QWERTY Hints"
+        label="QWERTY Piano"
         showLabel
         labelClassName="hidden min-[1180px]:inline"
+        title={
+          enabled
+            ? 'QWERTY Piano on: letter keys play notes (Shift+R restarts, Shift+W toggles Wait Mode)'
+            : 'QWERTY Piano off: R restarts, W toggles Wait Mode'
+        }
         icon={<Keyboard />}
-        selected={showHints}
-        onPress={() => onShowHintsChange(!showHints)}
+        selected={enabled}
+        onPress={() => onEnabledChange(!enabled)}
       />
+      {enabled && (
+        <>
+          <IconButton
+            label="QWERTY octave down (−)"
+            icon={<Minus />}
+            className="px-0"
+            disabled={!canShiftDown}
+            onPress={() => onShift(-1)}
+          />
+          <span
+            className="min-w-[4.5rem] text-center text-footnote font-semibold text-label tabular-nums"
+            aria-live="polite"
+            title="Notes played by Z–M and Q–P"
+          >
+            <span className="sr-only">QWERTY keys play </span>
+            {range}
+          </span>
+          <IconButton
+            label="QWERTY octave up (=)"
+            icon={<Plus />}
+            className="px-0"
+            disabled={!canShiftUp}
+            onPress={() => onShift(1)}
+          />
+          <IconButton
+            label="Show QWERTY Hints"
+            icon={<Type />}
+            selected={showHints}
+            onPress={() => onShowHintsChange(!showHints)}
+          />
+        </>
+      )}
     </div>
   )
 }

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import {
   Maximize2,
-  Metronome,
   Minimize2,
   Pause,
   Play,
   RotateCcw,
+  Timer,
   X,
   ZoomIn,
 } from 'lucide-react'
@@ -62,16 +62,24 @@ export function TransportBar({
         label={playing ? 'Pause' : 'Play'}
         icon={playing ? <Pause /> : <Play />}
         selected={playing}
+        title={`${playing ? 'Pause' : 'Play'} (Space)`}
+        aria-keyshortcuts="Space"
         onPress={() => player.toggle()}
         className="w-14"
       />
-      <IconButton label="Restart" icon={<RotateCcw />} onPress={() => player.restart()} />
+      <IconButton
+        label="Restart"
+        title="Restart (R)"
+        aria-keyshortcuts="R Shift+R"
+        icon={<RotateCcw />}
+        onPress={() => player.restart()}
+      />
       <IconButton
         label="Count-in"
         showLabel
         labelClassName={COLLAPSE}
         title="Count in 4 beats before playing"
-        icon={<Metronome />}
+        icon={<Timer />}
         selected={countIn}
         onPress={() => player.setCountIn(!countIn)}
       />

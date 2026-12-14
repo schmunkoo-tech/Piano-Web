@@ -98,6 +98,12 @@ interface Song {
 - Notes are sorted by `startTime`. `pitch` and `midi` must agree (use the helpers in
   `src/lib/notes.ts`).
 - Hand assignment when the source has none: midi < 60 → left, otherwise right.
+- `src/lib/exporters/midi.ts` turns any `Song` back into a type-1 `.mid` (one track
+  per hand, tempo / meter / key in the header, lyrics and chord markers); the Library
+  tab offers JSON and .MID downloads for every song.
+- Starter songs (`src/data/starterSongs.ts`, 10 songs) are public domain or written
+  for the app; library filters (Beginner, Pop, Classical, Warm-Up, Custom) are tagged
+  by id in `src/lib/songCategories.ts`.
 
 ## 4. Input: Web MIDI is optional
 
@@ -109,6 +115,11 @@ interface Song {
   `src/hooks/useQwertyKeyboard.ts`: virtual-piano layout, `Z`–`M` + `S D G H J` for the
   lower octave, `Q`–`P` + `2 3 5 6 7 9 0` for the upper octave and a third, default
   C3–E5; `-`/`=` or Left/Right arrows shift the octave; off in text fields and dialogs).
+  The **QWERTY Piano** toggle (piano bar, saved per device, on by default) turns that
+  mapping off; Shift+letter never plays a note.
+- Desktop shortcuts (`App.tsx`), off in text fields and dialogs: `Space` play/pause,
+  `R` restart, `W` Wait Mode. With QWERTY Piano on, R and W play notes, so the
+  shortcuts take Shift (Shift+R / Shift+W). Buttons carry `aria-keyshortcuts`.
 - All input sources feed the same `noteOn(midi, velocity)` / `noteOff(midi)` path so
   Wait Mode and scoring do not care where a note came from.
 - Mic Mode (`src/audio/micInput.ts` + `pitchTracker.ts`) has a sensitivity slider
@@ -117,6 +128,10 @@ interface Song {
   overtones and clarity dropouts from re-firing a held key. `SongPlayer.noteOn`
   returns a `NoteVerdict` (`match` / `miss` / `none`) that drives the green / amber
   mic feedback; keep it paired with an icon and words.
+
+- Free-play metronome (`src/audio/metronome.ts` + `MetronomeControl`, in the practice
+  toolbar): its own BPM (30–240) and beats per bar, independent of song playback,
+  clicks scheduled on the audio clock through the engine's click voice.
 
 ## 5. Cloud song sync (optional) and Admin PIN
 

@@ -329,6 +329,12 @@ export function metronomeClick(accent: boolean, delay = 0): void {
   )
 }
 
+/** The audio clock (seconds), or null while audio is still locked or suspended. */
+export function audioClock(): number | null {
+  if (!built || Tone.getContext().state !== 'running') return null
+  return Tone.now()
+}
+
 /**
  * iPadOS only unlocks audio on certain gestures (touchend / pointerup), not touch
  * pointerdown. Listen for the first of any of them so the keyboard is ready.

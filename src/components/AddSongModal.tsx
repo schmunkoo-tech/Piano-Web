@@ -50,6 +50,7 @@ import {
 } from '../lib/songTools'
 import { KEYBOARD_MAX_MIDI, KEYBOARD_MIN_MIDI, midiToPitch } from '../lib/notes'
 import { newId } from '../lib/id'
+import { downloadSongMidi } from '../lib/exporters/midi'
 import { IconButton } from './ui/IconButton'
 import { SegmentedControl } from './ui/SegmentedControl'
 import { Switch } from './ui/Switch'
@@ -678,6 +679,13 @@ function LibraryTab({
   const mine = [...library.songs].sort((a, b) => b.addedAt - a.addedAt)
   const cloudOn = library.cloud.status !== 'off'
 
+  const exportMidi = (song: Song) => {
+    setError('')
+    downloadSongMidi(song).catch((e: unknown) =>
+      setError(`Couldn’t make a MIDI file: ${e instanceof Error ? e.message : String(e)}`),
+    )
+  }
+
   const remove = async (id: string) => {
     setError('')
     setDeletingId(id)
@@ -740,11 +748,8 @@ function LibraryTab({
               current={entry.song.id === currentId}
               onSelect={() => onSelect(entry.song)}
             >
-              <IconButton
-                label={`Export ${entry.song.title}`}
-                icon={<Download />}
-                onPress={() => downloadSong(entry.song)}
-              />
+              <DownloadButton format="JSON" title={entry.song.title} onPress={() => downloadSong(entry.song)} />
+              <DownloadButton format=".MID" title={entry.song.title} onPress={() => exportMidi(entry.song)} />
               {confirmId === entry.song.id ? (
                 <>
                   <button
@@ -778,7 +783,7 @@ function LibraryTab({
         )}
       </Group>
 
-      <Group title="Starter Songs" flush footer="Built-in songs can be exported but not deleted.">
+      <Group title="Starter Songs" flush footer="Built-in songs can be downloaded but not deleted. JSON reopens in Paste AI JSON; .MID opens in GarageBand, Logic or MuseScore.">
         {starterSongs.map((s) => (
           <SongRow
             key={s.id}
@@ -788,7 +793,8 @@ function LibraryTab({
             current={s.id === currentId}
             onSelect={() => onSelect(s)}
           >
-            <IconButton label={`Export ${s.title}`} icon={<Download />} onPress={() => downloadSong(s)} />
+            <DownloadButton format="JSON" title={s.title} onPress={() => downloadSong(s)} />
+            <DownloadButton format=".MID" title={s.title} onPress={() => exportMidi(s)} />
           </SongRow>
         ))}
       </Group>
@@ -921,6 +927,43 @@ function downloadSong(song: Song) {
   a.click()
   a.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/**
+ * Download in one format: the format is the visible label, so the JSON and MIDI
+ * buttons can't be told apart by icon alone. Acts on pointerdown like IconButton.
+ */
+function DownloadButton({
+  format,
+  title,
+  onPress,
+}: {
+  format: 'JSON' | '.MID'
+  title: string
+  onPress: () => void
+}) {
+  const name = format === 'JSON' ? `Download “${title}” as JSON` : `Download “${title}” as a MIDI file`
+  return (
+    <button
+      type="button"
+      aria-label={name}
+      title={name}
+      onPointerDown={(e) => {
+        if (e.button === 0) onPress()
+      }}
+      onClick={(e) => {
+        if (e.detail === 0) onPress()
+      }}
+      className="pressable inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-control bg-fill-secondary px-2.5 text-footnote font-semibold text-label hover:bg-fill"
+    >
+      {format === 'JSON' ? (
+        <Download aria-hidden className="size-4 stroke-2" />
+      ) : (
+        <FileMusic aria-hidden className="size-4 stroke-2" />
+      )}
+      {format}
+    </button>
+  )
 }
 
 // ---------------------------------------------------------------------------

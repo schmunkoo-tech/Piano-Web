@@ -52,6 +52,8 @@ export function PracticeToolbar({
         showLabel
         labelClassName={COLLAPSE}
         icon={<Hourglass className={waiting ? 'animate-pulse' : undefined} />}
+        title="Wait Mode (W)"
+        aria-keyshortcuts="W Shift+W"
         selected={waitMode}
         tint={waiting ? 'bg-warning/20 text-warning' : 'bg-accent text-white'}
         onPress={() => player.setWaitMode(!waitMode)}
@@ -90,7 +92,8 @@ export function PracticeToolbar({
       <IconButton
         label="Transpose to C Major"
         showLabel
-        labelClassName={COLLAPSE}
+        // Its long label goes first, to leave room for the metronome at 1180 px.
+        labelClassName="hidden min-[1300px]:inline"
         icon={<Wand2 />}
         selected={transposed && !alreadyInC}
         disabled={alreadyInC}
@@ -103,7 +106,7 @@ export function PracticeToolbar({
         selected={showNoteNames}
         onPress={() => onShowNoteNamesChange(!showNoteNames)}
       />
-      {trailing && <div className="ml-auto flex shrink-0 items-center pl-2">{trailing}</div>}
+      {trailing && <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">{trailing}</div>}
     </div>
   )
 }

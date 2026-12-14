@@ -74,13 +74,13 @@ function clampBase(n: number): number {
 }
 
 /** Focus is in a text field: let the user type. */
-function isTypingTarget(t: EventTarget | null): boolean {
+export function isTypingTarget(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false
   return t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)
 }
 
 /** Focus is inside a modal (Add Song sheet, results, library popover): no notes. */
-function isInDialog(t: EventTarget | null): boolean {
+export function isInDialog(t: EventTarget | null): boolean {
   return t instanceof Element && !!t.closest('dialog, [role="dialog"], [aria-modal="true"]')
 }
 
@@ -137,7 +137,8 @@ export function useQwertyKeyboard({ onNoteOn, onNoteOff, enabled = true }: Optio
     if (!enabled) return
 
     const down = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      // Shift is left free for app shortcuts (Shift+R restart, Shift+W Wait Mode).
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
       if (isTypingTarget(e.target) || isInDialog(e.target)) return
 
       const offset = OFFSET_BY_CODE.get(e.code)
