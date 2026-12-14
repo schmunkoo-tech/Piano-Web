@@ -1,4 +1,9 @@
-import { PitchTracker, type TrackerEvent, type TrackerFrame } from './pitchTracker'
+import {
+  DEFAULT_SENSITIVITY,
+  PitchTracker,
+  type TrackerEvent,
+  type TrackerFrame,
+} from './pitchTracker'
 
 /**
  * Mic Mode: hear an acoustic or digital keyboard through the device microphone and
@@ -10,6 +15,8 @@ import { PitchTracker, type TrackerEvent, type TrackerFrame } from './pitchTrack
  * - Uses its own AudioContext, so the app's Tone.js output can be muted without
  *   affecting what the mic hears. Page capture also lifts iOS's autoplay block, so
  *   the context can resume right after permission is granted.
+ * - Sensitivity (0–1) moves the noise gate: lower it when external speakers or a noisy
+ *   room trigger notes, raise it for a soft acoustic piano. Changes apply live.
  * - Monophonic: one note at a time. Chords read as a single (usually the lowest or
  *   root) pitch.
  */
@@ -57,6 +64,7 @@ export class MicInput {
   private ctx: AudioContext | null = null
   private analyser: AnalyserNode | null = null
   private tracker: PitchTracker | null = null
+  private sensitivity = DEFAULT_SENSITIVITY
   private buffer = new Float32Array(FRAME_SIZE)
   private raf = 0
   private lastFrame = 0
@@ -72,6 +80,12 @@ export class MicInput {
 
   get currentStatus(): MicStatus {
     return this.status
+  }
+
+  /** 0 (only loud, clear notes) … 1 (picks up soft playing). Applies immediately. */
+  setSensitivity(value: number): void {
+    this.sensitivity = value
+    this.tracker?.setSensitivity(value)
   }
 
   subscribeLevel(listener: LevelListener): () => void {
@@ -123,7 +137,11 @@ export class MicInput {
     this.stream = stream
     this.ctx = ctx
     this.analyser = analyser
-    this.tracker = new PitchTracker({ sampleRate: ctx.sampleRate, frameSize: FRAME_SIZE })
+    this.tracker = new PitchTracker({
+      sampleRate: ctx.sampleRate,
+      frameSize: FRAME_SIZE,
+      sensitivity: this.sensitivity,
+    })
     stream.getAudioTracks().forEach((t) =>
       t.addEventListener('ended', () => {
         if (gen === this.generation) this.fail()

@@ -59,7 +59,18 @@ export function useSongProgress() {
     [update],
   )
 
-  return { progress, markPlayed, recordResult, toggleFavorite }
+  /** Clear every song's scores, badges and last-played date. Favorites are kept. */
+  const resetProgress = useCallback(() => {
+    const next: Record<string, SongProgress> = {}
+    for (const [id, p] of Object.entries(ref.current)) {
+      if (p.favorite) next[id] = { completions: 0, favorite: true }
+    }
+    ref.current = next
+    saveProgress(next)
+    setProgress(next)
+  }, [])
+
+  return { progress, markPlayed, recordResult, toggleFavorite, resetProgress }
 }
 
 export type SongProgressStore = ReturnType<typeof useSongProgress>

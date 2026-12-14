@@ -1,12 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Music2, TextQuote, Upload, Waves } from 'lucide-react'
+import { Check, CircleAlert, Music2, TextQuote, Upload, Waves } from 'lucide-react'
 import { PianoKeyboard } from './components/PianoKeyboard'
 import { PracticeToolbar } from './components/PracticeToolbar'
 import { TransportBar } from './components/TransportBar'
 import { type LibraryEntry, SongPicker } from './components/SongPicker'
 import { PerformanceSummary } from './components/PerformanceSummary'
 import { AddSongModal } from './components/AddSongModal'
-import { type InputMode, InputModeControl } from './components/InputModeControl'
+import { type InputMode, InputModeControl, type MicVerdict } from './components/InputModeControl'
+import { SettingsPopover } from './components/SettingsPopover'
 import { IconButton } from './components/ui/IconButton'
 import { PianoLoadingIndicator } from './components/PianoLoadingIndicator'
 import { QwertyControl } from './components/QwertyControl'
@@ -41,6 +42,8 @@ type View = 'falling' | 'sheet' | 'chords'
 const ZOOM_STORAGE_KEY = 'piano-web:key-zoom'
 const MIC_SOUND_STORAGE_KEY = 'piano-web:mic-app-sound'
 const QWERTY_HINTS_STORAGE_KEY = 'piano-web:qwerty-hints'
+/** Mic right / wrong feedback stays up this long after the note ends. */
+const VERDICT_LINGER_MS = 900
 
 function loadFlag(key: string): boolean {
   try {
@@ -178,8 +181,31 @@ export default function App() {
 
   // Mic Mode: the real keyboard already makes the sound, so heard notes go straight
   // to the player (Wait Mode, scoring) and light the key, without the app's synth.
-  const micNoteOn = useCallback((m: number) => player.noteOn(m, 'mic'), [player])
-  const micNoteOff = useCallback((m: number) => player.noteOff(m), [player])
+  // Each heard note is judged against the Wait Mode target: green when it matches,
+  // amber when it doesn't, shown on the mic chip and over the music.
+  const [micVerdict, setMicVerdict] = useState<MicVerdict | null>(null)
+  const verdictTimer = useRef(0)
+  useEffect(() => () => window.clearTimeout(verdictTimer.current), [])
+  const micNoteOn = useCallback(
+    (m: number) => {
+      const verdict = player.noteOn(m, 'mic')
+      window.clearTimeout(verdictTimer.current)
+      setMicVerdict(verdict === 'none' ? null : { midi: m, verdict, at: performance.now() })
+    },
+    [player],
+  )
+  const micNoteOff = useCallback(
+    (m: number) => {
+      player.noteOff(m)
+      // Keep the feedback up a moment, so a short note still shows it.
+      window.clearTimeout(verdictTimer.current)
+      verdictTimer.current = window.setTimeout(
+        () => setMicVerdict((v) => (v?.midi === m ? null : v)),
+        VERDICT_LINGER_MS,
+      )
+    },
+    [player],
+  )
   const mic = useMicInput({ onNoteOn: micNoteOn, onNoteOff: micNoteOff, ignore: isAppSounding })
   const [inputMode, setInputMode] = useState<InputMode>('touch')
   const [micAppSound, setMicAppSound] = useState(() => loadFlag(MIC_SOUND_STORAGE_KEY))
@@ -194,7 +220,10 @@ export default function App() {
       if (next === 'midi' && midi.status !== 'ready') void midi.connect()
       return
     }
-    if (inputMode === 'mic') mic.stop()
+    if (inputMode === 'mic') {
+      mic.stop()
+      setMicVerdict(null)
+    }
     if (inputMode === 'midi') midi.disconnect()
     if (next === 'mic') void mic.start()
     if (next === 'midi') void midi.connect()
@@ -293,6 +322,7 @@ export default function App() {
             mode={inputMode}
             onModeChange={changeInputMode}
             mic={mic}
+            micVerdict={micVerdict}
             micAppSound={micAppSound}
             onMicAppSoundChange={changeMicAppSound}
             midiStatus={midi.status}
@@ -322,38 +352,53 @@ export default function App() {
 
       {!chromeHidden && (
         <PracticeToolbar
-        player={player}
-        snapshot={snapshot}
-        transposed={transposed}
-        alreadyInC={alreadyInC}
-        onTransposeChange={setTransposed}
-        showNoteNames={showNoteNames}
-        onShowNoteNamesChange={setShowNoteNames}
+          player={player}
+          snapshot={snapshot}
+          transposed={transposed}
+          alreadyInC={alreadyInC}
+          onTransposeChange={setTransposed}
+          showNoteNames={showNoteNames}
+          onShowNoteNamesChange={setShowNoteNames}
+          trailing={
+            <SettingsPopover
+              progress={songProgress.progress}
+              onResetProgress={songProgress.resetProgress}
+            />
+          }
         />
       )}
 
       {/* Stage + keyboard: one surface, so falling notes land right on the keys. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-sheet bg-surface">
         <main className="relative min-h-0 flex-1 overflow-hidden">
-          {view === 'falling' && (
-            <FallingNotesView
-              player={player}
-              song={song}
-              keyboardRef={keyboardRef}
-              active={active}
-              waiting={snapshot.waiting}
-              showNoteNames={showNoteNames}
-              layoutKey={`${keyRange.lo}-${keyRange.hi}`}
-            />
-          )}
-          {view === 'sheet' && (
-            <Suspense fallback={null}>
-              <SheetMusicView player={player} song={song} showNoteNames={showNoteNames} />
-            </Suspense>
-          )}
-          {view === 'chords' && <ChordsLyricsView player={player} song={song} />}
+          {/* Keyed by view: each switch springs the new view in. */}
+          <div key={view} className="view-in absolute inset-0">
+            {view === 'falling' && (
+              <FallingNotesView
+                player={player}
+                song={song}
+                keyboardRef={keyboardRef}
+                active={active}
+                waiting={snapshot.waiting}
+                showNoteNames={showNoteNames}
+                layoutKey={`${keyRange.lo}-${keyRange.hi}`}
+              />
+            )}
+            {view === 'sheet' && (
+              <Suspense fallback={null}>
+                <SheetMusicView player={player} song={song} showNoteNames={showNoteNames} />
+              </Suspense>
+            )}
+            {view === 'chords' && <ChordsLyricsView player={player} song={song} />}
+          </div>
 
           <WaitBanner waiting={snapshot.waiting} pending={snapshot.pending} />
+          {inputMode === 'mic' && (
+            <MicFeedback
+              verdict={micVerdict}
+              raised={snapshot.waiting && snapshot.pending.length > 0}
+            />
+          )}
           <CountInOverlay beat={snapshot.countInBeat} />
           {!chromeHidden && (
             <QwertyControl
@@ -373,7 +418,7 @@ export default function App() {
         <section
           ref={keyboardRef}
           aria-label="Keyboard"
-          className="relative h-[30vh] min-h-[180px] shrink-0 bg-[#0b0b0c] px-1.5 pb-1.5 shadow-[inset_0_8px_12px_rgb(0_0_0/0.6)]"
+          className="relative h-[30vh] min-h-[180px] shrink-0 bg-[#0b0b0c] px-1 pb-1.5 shadow-[inset_0_8px_12px_rgb(0_0_0/0.6)]"
         >
           <PianoKeyboard
             pressed={keysDown}
@@ -446,6 +491,44 @@ function CountInOverlay({ beat }: { beat: number }) {
               />
             ))}
           </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Mic Mode feedback over the music: a green check when the heard note is the one
+ * Wait Mode wants, an amber alert (with the note heard) when it isn't.
+ */
+function MicFeedback({ verdict, raised }: { verdict: MicVerdict | null; raised: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`pointer-events-none absolute inset-x-0 flex justify-center ${raised ? 'top-[60px]' : 'top-3'}`}
+    >
+      {verdict && (
+        <div
+          key={verdict.at}
+          className={`glass beat-pop flex items-center gap-1.5 rounded-full py-1.5 pr-4 pl-3 text-subheadline font-semibold ${
+            verdict.verdict === 'match' ? 'text-success' : 'text-warning'
+          }`}
+        >
+          {verdict.verdict === 'match' ? (
+            <>
+              <Check aria-hidden className="size-[18px] stroke-[2.5]" />
+              {midiToPitch(verdict.midi)}
+              <span className="font-medium text-label">Correct</span>
+            </>
+          ) : (
+            <>
+              <CircleAlert aria-hidden className="size-[18px] stroke-2" />
+              <span className="font-medium text-label">Heard</span>
+              {midiToPitch(verdict.midi)}
+              <span className="font-medium text-label-secondary">· not the target</span>
+            </>
+          )}
         </div>
       )}
     </div>

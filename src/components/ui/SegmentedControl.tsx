@@ -11,8 +11,11 @@ interface SegmentedControlProps<T extends string> {
   segments: readonly Segment<T>[]
   value: T
   onChange: (value: T) => void
-  /** Tighter side padding, for many segments in a narrow popover. */
-  compact?: boolean
+  /**
+   * Side padding: `true` for many segments in a narrow popover, `'narrow'` to tighten
+   * only below 1180 px (tablet portrait-ish widths) where the top bar is crowded.
+   */
+  compact?: boolean | 'narrow'
   /**
    * Classes for the visible labels, e.g. `hidden min-[1180px]:inline` to show icons
    * only on narrower screens. Each segment keeps its label as its accessible name.
@@ -68,7 +71,7 @@ export function SegmentedControl<T extends string>({
             }}
             className={[
               'relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center gap-2',
-              compact ? 'px-2' : 'px-4',
+              compact === 'narrow' ? 'px-2.5 min-[1180px]:px-4' : compact ? 'px-2' : 'px-4',
               'text-subheadline font-semibold transition-colors duration-200',
               active ? 'text-label' : 'text-label-secondary hover:text-label',
             ].join(' ')}

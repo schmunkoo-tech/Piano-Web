@@ -236,7 +236,7 @@ export default function SheetMusicView({ player, song, showNoteNames }: SheetMus
   }, [status, renderCount, showNoteNames])
 
   return (
-    <div ref={scrollRef} className="relative h-full overflow-y-auto overscroll-contain">
+    <div ref={scrollRef} className="scroll-fade-bottom relative h-full overflow-y-auto overscroll-contain">
       <div
         ref={hostRef}
         aria-label={`Sheet music for ${song.title}`}

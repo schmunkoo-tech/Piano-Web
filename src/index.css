@@ -51,6 +51,8 @@
   --text-subheadline--line-height: 20px;
   --text-callout: 16px;
   --text-callout--line-height: 21px;
+  --text-headline: 17px;
+  --text-headline--line-height: 22px;
   --text-body: 17px;
   --text-body--line-height: 22px;
   --text-title3: 20px;
@@ -213,6 +215,30 @@
 }
 @utility chrome-in {
   animation: chrome-in 360ms var(--ease-spring) both;
+}
+
+/*
+ * Switching views (Falling Notes / Sheet Music / Chords & Lyrics): the new view
+ * rises in on a spring; the old one leaves at once (exits faster than entrances).
+ * Opacity + translateY only, so canvas lanes measured on mount stay exact.
+ */
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@utility view-in {
+  animation: view-in 340ms var(--ease-spring) both;
+}
+
+/*
+ * Scrolling reading views: fade the last few pixels so a line cut by the keyboard
+ * reads as "more below", not as clipping.
+ */
+@utility scroll-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 
 /* Count-in: each beat pops in. */

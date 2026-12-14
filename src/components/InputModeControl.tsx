@@ -1,12 +1,32 @@
-import { useEffect, useRef } from 'react'
-import { Mic, MicOff, Pointer, Usb, Volume2, VolumeX } from 'lucide-react'
+import { useEffect, useId, useRef } from 'react'
+import {
+  AudioLines,
+  Check,
+  CircleAlert,
+  Mic,
+  MicOff,
+  Pointer,
+  SlidersHorizontal,
+  Usb,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
 import { SegmentedControl } from './ui/SegmentedControl'
 import { IconButton } from './ui/IconButton'
+import { Popover } from './ui/Popover'
 import type { MicControls } from '../hooks/useMicInput'
 import type { MidiStatus } from '../hooks/useWebMidi'
 import { midiToPitch } from '../lib/notes'
 
 export type InputMode = 'touch' | 'mic' | 'midi'
+
+/** Mic Mode's last judged note: did it match the Wait Mode target? */
+export interface MicVerdict {
+  midi: number
+  verdict: 'match' | 'miss'
+  /** performance.now() when it was heard, to restart the feedback animation. */
+  at: number
+}
 
 const INPUTS = [
   { value: 'touch', label: 'Touch', icon: <Pointer /> },
@@ -18,6 +38,8 @@ interface InputModeControlProps {
   mode: InputMode
   onModeChange: (mode: InputMode) => void
   mic: MicControls
+  /** Right / wrong feedback for the note the mic is hearing. */
+  micVerdict: MicVerdict | null
   /** Mic Mode override: keep the app's own sound on while listening. */
   micAppSound: boolean
   onMicAppSoundChange: (on: boolean) => void
@@ -34,6 +56,7 @@ export function InputModeControl({
   mode,
   onModeChange,
   mic,
+  micVerdict,
   micAppSound,
   onMicAppSoundChange,
   midiStatus,
@@ -42,9 +65,20 @@ export function InputModeControl({
 }: InputModeControlProps) {
   return (
     <div className="flex shrink-0 items-center gap-2">
-      <SegmentedControl label="Input" segments={INPUTS} value={mode} onChange={onModeChange} />
+      <SegmentedControl
+        label="Input"
+        segments={INPUTS}
+        value={mode}
+        onChange={onModeChange}
+        compact="narrow"
+      />
       {mode === 'mic' && (
-        <MicStatusChip mic={mic} appSound={micAppSound} onAppSoundChange={onMicAppSoundChange} />
+        <MicStatusChip
+          mic={mic}
+          verdict={micVerdict}
+          appSound={micAppSound}
+          onAppSoundChange={onMicAppSoundChange}
+        />
       )}
       {mode === 'midi' && (
         <MidiStatusChip status={midiStatus} device={midiDevice} onConnect={onMidiConnect} />
@@ -53,17 +87,26 @@ export function InputModeControl({
   )
 }
 
+/** Inline slider from this width up; below it, a button opens it in a popover. */
+const INLINE_SLIDER = 'hidden min-[1260px]:flex'
+const SLIDER_BUTTON = 'min-[1260px]:hidden'
+
 function MicStatusChip({
   mic,
+  verdict,
   appSound,
   onAppSoundChange,
 }: {
   mic: MicControls
+  verdict: MicVerdict | null
   appSound: boolean
   onAppSoundChange: (on: boolean) => void
 }) {
   const { status, note } = mic
   const listening = status === 'listening'
+  // Feedback for the note being heard (or the one just heard, while it lingers).
+  const judged = verdict && (note === null || note === verdict.midi) ? verdict : null
+  const shown = note ?? judged?.midi ?? null
   return (
     <div className="popover-in flex h-11 shrink-0 items-center gap-1 rounded-control bg-fill-secondary pl-3">
       {listening ? (
@@ -72,21 +115,41 @@ function MicStatusChip({
           <span
             role="status"
             aria-live="off"
-            className="ml-1.5 min-w-[2.75rem] text-subheadline font-semibold tabular-nums min-[1180px]:min-w-[6.75rem]"
+            className="ml-1.5 inline-flex min-w-[3.25rem] items-center text-subheadline font-semibold tabular-nums min-[1180px]:min-w-[6.75rem]"
           >
-            <span className="hidden font-medium text-label-secondary min-[1180px]:inline">
-              {note === null ? 'Listening…' : 'Listening: '}
-            </span>
-            {note === null ? (
-              <span className="text-label-secondary min-[1180px]:hidden">…</span>
+            {shown === null ? (
+              <>
+                <span className="hidden font-medium text-label-secondary min-[1180px]:inline">
+                  Listening…
+                </span>
+                <span className="text-label-secondary min-[1180px]:hidden">…</span>
+              </>
+            ) : judged ? (
+              <VerdictPill key={judged.at} verdict={judged} />
             ) : (
-              midiToPitch(note)
+              <>
+                <span className="hidden font-medium text-label-secondary min-[1180px]:inline">
+                  Listening:&nbsp;
+                </span>
+                {midiToPitch(shown)}
+              </>
             )}
           </span>
         </>
       ) : (
         <MicProblem status={status} onRetry={mic.start} onResume={mic.resume} />
       )}
+      <span className={`${INLINE_SLIDER} items-center`}>
+        <SensitivitySlider mic={mic} className="w-28" />
+      </span>
+      <Popover
+        label="Mic sensitivity"
+        icon={<SlidersHorizontal />}
+        width={300}
+        className={SLIDER_BUTTON}
+      >
+        <SensitivityPanel mic={mic} />
+      </Popover>
       <IconButton
         label={appSound ? 'App sound on while listening' : 'App sound muted while listening'}
         icon={appSound ? <Volume2 /> : <VolumeX />}
@@ -143,6 +206,107 @@ function MicProblem({
       <MicOff aria-hidden className="size-[18px] stroke-2" />
       {text}
     </button>
+  )
+}
+
+/**
+ * Green check for the Wait Mode target, amber alert for a different note. Shape and
+ * words carry the meaning too, never color alone.
+ */
+function VerdictPill({ verdict }: { verdict: MicVerdict }) {
+  const match = verdict.verdict === 'match'
+  return (
+    <span
+      className={`beat-pop -my-1 inline-flex h-7 items-center gap-1 rounded-full pr-2.5 pl-1.5 ${
+        match ? 'bg-success/20 text-success' : 'bg-warning/20 text-warning'
+      }`}
+    >
+      {match ? (
+        <Check aria-hidden className="size-4 stroke-[2.5]" />
+      ) : (
+        <CircleAlert aria-hidden className="size-4 stroke-2" />
+      )}
+      <span className="sr-only">{match ? 'Correct: ' : 'Not the target: '}</span>
+      {midiToPitch(verdict.midi)}
+    </span>
+  )
+}
+
+/** Shown as the slider's value, so the setting reads in words, not just a position. */
+function sensitivityLabel(v: number): string {
+  return v < 0.3 ? 'Low' : v < 0.7 ? 'Medium' : 'High'
+}
+
+/** The noise-gate slider: lower ignores louder sounds (speakers, a noisy room). */
+function SensitivitySlider({ mic, className = '' }: { mic: MicControls; className?: string }) {
+  const pct = Math.round(mic.sensitivity * 100)
+  return (
+    <label className="flex items-center gap-1.5" title="Mic sensitivity (noise gate)">
+      <AudioLines aria-hidden className="size-[18px] shrink-0 stroke-2 text-label-secondary" />
+      <span className="sr-only">Mic sensitivity</span>
+      <input
+        type="range"
+        className={`range-slider ${className}`}
+        min={0}
+        max={100}
+        step={5}
+        value={pct}
+        aria-valuetext={`${sensitivityLabel(mic.sensitivity)}, ${pct} percent`}
+        style={{ ['--fill' as string]: `${pct}%` }}
+        onChange={(e) => mic.setSensitivity(Number(e.currentTarget.value) / 100)}
+      />
+    </label>
+  )
+}
+
+/** Popover version: the slider with a live meter that shows where the gate sits. */
+function SensitivityPanel({ mic }: { mic: MicControls }) {
+  const hintId = useId()
+  return (
+    <div className="flex flex-col gap-2" aria-describedby={hintId}>
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-headline font-semibold">Mic Sensitivity</h2>
+        <span className="text-subheadline font-semibold text-label-secondary">
+          {sensitivityLabel(mic.sensitivity)}
+        </span>
+      </div>
+      <SensitivitySlider mic={mic} className="min-w-0 flex-1" />
+      <GateMeter subscribe={mic.subscribeLevel} />
+      <p id={hintId} className="text-footnote text-label-secondary">
+        Lower it if speakers or room noise play notes you didn’t press. Raise it if soft
+        notes are missed. Sound must pass the white line to count.
+      </p>
+    </div>
+  )
+}
+
+/** A horizontal level bar with the noise-gate threshold drawn on it. */
+function GateMeter({ subscribe }: { subscribe: MicControls['subscribeLevel'] }) {
+  const fillRef = useRef<HTMLSpanElement>(null)
+  const gateRef = useRef<HTMLSpanElement>(null)
+  useEffect(
+    () =>
+      subscribe((frame) => {
+        const fill = fillRef.current
+        const gate = gateRef.current
+        if (!fill || !gate) return
+        fill.style.transform = `scaleX(${frame.level})`
+        fill.dataset.gate = frame.gateOpen ? 'open' : 'closed'
+        gate.style.transform = `translateX(${frame.gateLevel * 100}%)`
+      }),
+    [subscribe],
+  )
+  return (
+    <span aria-hidden className="relative block h-2 overflow-hidden rounded-full bg-fill">
+      <span
+        ref={fillRef}
+        data-gate="closed"
+        className="absolute inset-0 origin-left scale-x-0 rounded-full bg-label-tertiary data-[gate=open]:bg-success"
+      />
+      <span ref={gateRef} className="absolute inset-0">
+        <span className="absolute inset-y-0 left-0 w-0.5 -translate-x-1/2 bg-label" />
+      </span>
+    </span>
   )
 }
 

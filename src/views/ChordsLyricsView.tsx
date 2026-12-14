@@ -108,7 +108,7 @@ export function ChordsLyricsView({ player, song }: ChordsLyricsViewProps) {
   }
 
   return (
-    <div ref={scrollRef} className="relative h-full overflow-y-auto overscroll-contain px-8 py-6">
+    <div ref={scrollRef} className="scroll-fade-bottom relative h-full overflow-y-auto overscroll-contain px-8 py-6">
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-title1 font-bold">{song.title}</h2>

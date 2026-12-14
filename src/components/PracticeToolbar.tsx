@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import {
   Gauge,
   Headphones,
@@ -20,6 +21,8 @@ interface PracticeToolbarProps {
   onTransposeChange: (on: boolean) => void
   showNoteNames: boolean
   onShowNoteNamesChange: (on: boolean) => void
+  /** Pinned to the right end, e.g. the Settings popover. */
+  trailing?: ReactNode
 }
 
 /** Labels that collapse to icons on narrower tablets (they keep their aria-label). */
@@ -33,6 +36,7 @@ export function PracticeToolbar({
   onTransposeChange,
   showNoteNames,
   onShowNoteNamesChange,
+  trailing,
 }: PracticeToolbarProps) {
   const { waitMode, waiting, tempo, mix } = snapshot
   const tempoPct = Math.round(tempo * 100)
@@ -99,6 +103,7 @@ export function PracticeToolbar({
         selected={showNoteNames}
         onPress={() => onShowNoteNamesChange(!showNoteNames)}
       />
+      {trailing && <div className="ml-auto flex shrink-0 items-center pl-2">{trailing}</div>}
     </div>
   )
 }

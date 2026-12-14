@@ -109,6 +109,38 @@ function makeSynth(volume: number, out: Tone.ToneAudioNode): Tone.PolySynth {
   return s
 }
 
+/** Start a sample this far before its attack, so the trim never clips the transient. */
+const ATTACK_PREROLL_S = 0.001
+/** The attack starts where the waveform first reaches this fraction of its peak. */
+const ATTACK_THRESHOLD = 0.004
+
+/**
+ * Drop the near-silence before the hammer strike. Depending on the browser's MP3
+ * decoder, the Salamander files start 5–15 ms before the audible attack; on a key
+ * press that reads as lag, so every sample starts right at its attack instead.
+ */
+function trimLeadingSilence(ctx: BaseAudioContext, buffer: AudioBuffer): AudioBuffer {
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c))
+  let peak = 0
+  for (const data of channels) for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]))
+  if (peak === 0) return buffer
+  const threshold = peak * ATTACK_THRESHOLD
+  let first = buffer.length
+  for (const data of channels) {
+    for (let i = 0; i < Math.min(first, data.length); i++) {
+      if (Math.abs(data[i]) >= threshold) {
+        first = i
+        break
+      }
+    }
+  }
+  const start = Math.max(0, first - Math.round(ATTACK_PREROLL_S * buffer.sampleRate))
+  if (start <= 0 || start >= buffer.length) return buffer
+  const out = ctx.createBuffer(buffer.numberOfChannels, buffer.length - start, buffer.sampleRate)
+  channels.forEach((data, c) => out.copyToChannel(data.subarray(start), c))
+  return out
+}
+
 async function fetchSample(url: string): Promise<AudioBuffer> {
   const abort = new AbortController()
   const timer = setTimeout(() => abort.abort(), SAMPLE_TIMEOUT_MS)
@@ -116,7 +148,7 @@ async function fetchSample(url: string): Promise<AudioBuffer> {
     const res = await fetch(url, { signal: abort.signal })
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
     decoder ??= new OfflineAudioContext(2, 1, 44_100)
-    return await decoder.decodeAudioData(await res.arrayBuffer())
+    return trimLeadingSilence(decoder, await decoder.decodeAudioData(await res.arrayBuffer()))
   } finally {
     clearTimeout(timer)
   }
@@ -218,9 +250,20 @@ export function isAppSounding(midi: number): boolean {
   return false
 }
 
+/**
+ * Zero scheduling lookahead, so a key press sounds on the next audio render quantum
+ * instead of ~100 ms later (Tone's default). The context is built with lookAhead 0;
+ * this re-asserts it on every interaction in case anything swapped or reset it.
+ */
+function enforceZeroLookahead(): void {
+  const ctx = Tone.getContext()
+  if (ctx.lookAhead !== 0) ctx.lookAhead = 0
+}
+
 /** Call inside the first user gesture (pointerdown / keydown). Safe to call repeatedly. */
 export function ensureAudio(): Promise<void> {
   build()
+  enforceZeroLookahead()
   if (Tone.getContext().state === 'running') return Promise.resolve()
   starting ??= Tone.start().finally(() => {
     starting = null
@@ -294,6 +337,7 @@ export function unlockAudioOnFirstGesture(): void {
   const events = ['pointerdown', 'pointerup', 'touchend', 'keydown'] as const
   const unlock = () => {
     void ensureAudio().then(() => {
+      enforceZeroLookahead()
       if (Tone.getContext().state === 'running') {
         events.forEach((ev) => window.removeEventListener(ev, unlock, true))
       }

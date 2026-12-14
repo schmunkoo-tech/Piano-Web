@@ -87,6 +87,13 @@ export const LEAD_IN = 2
 /** Where a note came from. Only the microphone gets pitch-detection leniency. */
 export type InputSource = 'key' | 'mic'
 
+/**
+ * What a played note meant to the song: `match` credited a note that was due,
+ * `miss` was a wrong note while Wait Mode held for a target, `none` had nothing to
+ * judge (no target due, an overtone the mic picked up, a muted hand's note).
+ */
+export type NoteVerdict = 'match' | 'miss' | 'none'
+
 /** Same note, or one or two octaves away. */
 function sameOrOctave(a: number, b: number): boolean {
   const d = Math.abs(a - b)
@@ -512,15 +519,17 @@ export class SongPlayer {
    *   the detector can hear.
    * - A reading that is an overtone of a due note (its octave or twelfth) is ignored
    *   rather than counted as a wrong key.
+   *
+   * Returns the verdict, for instant right / wrong feedback (e.g. Mic Mode's chip).
    */
-  noteOn(midi: number, source: InputSource = 'key'): void {
+  noteOn(midi: number, source: InputSource = 'key'): NoteVerdict {
     const notes = this.song.notes
     const mic = source === 'mic'
     if (this.run && this.playing) this.run.presses++
     if (this.waitMode) {
       this.skipCompletedGroups()
       const g = this.groups[this.groupCursor]
-      if (!g || g.time - this._time > EARLY_WINDOW) return
+      if (!g || g.time - this._time > EARLY_WINDOW) return 'none'
       const open = g.indices.filter((i) => !this.played.has(i))
       const matches = mic
         ? open.some((i) => sameOrOctave(notes[i].midi, midi))
@@ -528,16 +537,15 @@ export class SongPlayer {
           : []
         : open.filter((i) => notes[i].midi === midi)
       // A key that is not in the chord at the line: the notes still to play need a retry.
-      if (
-        !matches.length &&
-        this.run &&
-        this.playing &&
-        !this.isNearbyNote(midi, g.time, mic) &&
-        !(mic && open.some((i) => isOvertone(midi, notes[i].midi)))
-      ) {
-        for (const i of open) this.run.fumbled.add(i)
+      if (!matches.length) {
+        const forgiven =
+          this.isNearbyNote(midi, g.time, mic) ||
+          (mic && open.some((i) => isOvertone(midi, notes[i].midi)))
+        if (!forgiven && this.run && this.playing) {
+          for (const i of open) this.run.fumbled.add(i)
+        }
+        return forgiven ? 'none' : 'miss'
       }
-      if (!matches.length) return
       for (const i of matches) this.played.add(i)
       if (this.groupDone(g)) {
         this.groupCursor++
@@ -545,7 +553,7 @@ export class SongPlayer {
         this.lastFrame = performance.now()
       }
       this.emit()
-      return
+      return 'match'
     }
 
     // Free play: credit the nearest unplayed note of an active hand.
@@ -561,7 +569,7 @@ export class SongPlayer {
         bestDist = dist
       }
     }
-    if (best < 0) return
+    if (best < 0) return 'none'
     this.played.add(best)
     if (mic) {
       // The rest of that chord, for the same reason as in Wait Mode.
@@ -572,6 +580,7 @@ export class SongPlayer {
         if (this.active[n.hand]) this.played.add(i)
       }
     }
+    return 'match'
   }
 
   /**

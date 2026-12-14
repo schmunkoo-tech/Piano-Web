@@ -19,6 +19,15 @@ import { KEYBOARD_MAX_MIDI, KEYBOARD_MIN_MIDI } from '../lib/notes'
  *    notes often read an octave high for a few frames; this stops the flicker.
  * 5. Re-strikes: a sharp level jump while the same pitch is sounding re-triggers it,
  *    so repeated notes (C C G G…) each count.
+ * 6. Held-note guard (external speakers): while a key is held, its overtones, level
+ *    wobble from the speaker and room, and brief dropouts in clarity must not fire
+ *    it again. A re-strike needs a bigger jump and a minimum gap, a different pitch
+ *    without a fresh attack needs a longer, steadier read, and a note that drops out
+ *    and comes straight back without an attack is not a new press.
+ *
+ * `sensitivity` (0–1, default 0.5) moves the noise gate and the pitch-clarity bar
+ * together: lower it for loud speakers or noisy rooms, raise it for a quiet piano
+ * far from the tablet.
  */
 
 export type TrackerEvent =
@@ -32,6 +41,9 @@ export interface TrackerFrame {
   level: number
   /** Level is above the noise gate. */
   gateOpen: boolean
+  /** Where the gate opens, in dBFS, and on the meter's 0–1 scale. */
+  gateDb: number
+  gateLevel: number
   /** Raw (unsmoothed) detected note this frame, or null. */
   rawMidi: number | null
   /** Note currently reported as sounding, after smoothing. */
@@ -44,7 +56,11 @@ export interface PitchTrackerOptions {
   frameSize?: number
   /** A new note must be stable this long before it fires. */
   debounceMs?: number
+  /** 0 (only loud, clear notes) … 1 (picks up soft playing). Default 0.5. */
+  sensitivity?: number
 }
+
+export const DEFAULT_SENSITIVITY = 0.5
 
 /** Never open the gate below this level, however quiet the room. */
 const ABS_GATE_DB = -54
@@ -55,7 +71,7 @@ const GATE_HYSTERESIS_DB = 5
 /** How fast the noise floor may rise (dB per second); it falls quickly. */
 const FLOOR_RISE_DB_PER_S = 4
 const FLOOR_INIT_DB = -62
-/** MPM clarity needed to start a note / to keep reading one. */
+/** MPM clarity needed to start a note (at default sensitivity) / to keep reading one. */
 const CLARITY_ON = 0.88
 const CLARITY_HOLD = 0.78
 /** A note ends after this long below the gate… */
@@ -71,12 +87,33 @@ const ONSET_REARM_DB = 1.5
 const CANDIDATE_GAP_MS = 40
 /** Accept readings up to this far outside the keyboard (semitones) before folding. */
 const RANGE_SLACK = 0.5
+/** A re-strike of the held note can't come sooner than this after the last one. */
+const RESTRIKE_MIN_MS = 150
+/** A re-strike of the held note needs a bigger jump than a fresh note (at default). */
+const RESTRIKE_EXTRA_DB = 3
+/** Without a fresh attack, a different pitch must hold this many times longer. */
+const LEGATO_DEBOUNCE_FACTOR = 2.5
+/** A level jump this recent still counts as the attack of a different note. */
+const ATTACK_MEMORY_MS = 150
+/** A note that dropped out comes back within this window without an attack: not a new press. */
+const REFIRE_GUARD_MS = 260
+/** Readings this many semitones from a held note are its overtones (or an octave-low misread). */
+const PARTIAL_OFFSETS = new Set([-24, -12, 12, 19, 24, 28, 31])
 /** Below C2 there is only mains hum and rumble: ignore rather than fold up. */
 const MIN_FREQ_HZ = 440 * 2 ** ((KEYBOARD_MIN_MIDI - RANGE_SLACK - 69) / 12)
 
 function octaveRelated(a: number, b: number): boolean {
   const d = Math.abs(a - b)
   return d === 12 || d === 24
+}
+
+/** `m` is the held note itself, one of its overtones, or an octave-low misread of it. */
+function partOf(m: number, held: number): boolean {
+  return m === held || PARTIAL_OFFSETS.has(m - held)
+}
+
+function clamp01(x: number): number {
+  return Math.min(1, Math.max(0, x))
 }
 
 /** Most common value; ties go to the lower note (octave errors usually read high). */
@@ -99,6 +136,7 @@ export class PitchTracker {
   private readonly sampleRate: number
   private readonly debounceMs: number
   private readonly detector: PitchDetector<Float32Array>
+  private sensitivity = DEFAULT_SENSITIVITY
 
   private floorDb = FLOOR_INIT_DB
   private lastTime: number | null = null
@@ -108,17 +146,59 @@ export class PitchTracker {
   private onsetPeak = -Infinity
   /** An attack was heard and not yet resolved into a note. */
   private pendingOnset = false
+  /** Last level jump of any size, even one too small to re-strike the held note. */
+  private lastAttackAt = -Infinity
 
   private active: number | null = null
+  /** When the active note last (re)fired. */
+  private activeSince = 0
+  /** The last note released, to catch a dropout that comes straight back. */
+  private lastRelease: { midi: number; at: number } | null = null
   private candidate: { since: number; lastSeen: number; votes: number[] } | null = null
   private quietSince: number | null = null
   private unclearSince: number | null = null
 
-  constructor({ sampleRate, frameSize = 2048, debounceMs = 45 }: PitchTrackerOptions) {
+  constructor({
+    sampleRate,
+    frameSize = 2048,
+    debounceMs = 45,
+    sensitivity = DEFAULT_SENSITIVITY,
+  }: PitchTrackerOptions) {
     this.sampleRate = sampleRate
     this.frameSize = frameSize
     this.debounceMs = debounceMs
     this.detector = PitchDetector.forFloat32Array(frameSize)
+    this.setSensitivity(sensitivity)
+  }
+
+  /** 0–1. Takes effect from the next frame. */
+  setSensitivity(value: number): void {
+    this.sensitivity = Number.isFinite(value) ? clamp01(value) : DEFAULT_SENSITIVITY
+  }
+
+  /** Offset from the default sensitivity: +0.5 (least sensitive) … −0.5 (most). */
+  private get strictness(): number {
+    return DEFAULT_SENSITIVITY - this.sensitivity
+  }
+
+  /** Never open the gate below this level (−66 … −42 dBFS). */
+  private get absGateDb(): number {
+    return ABS_GATE_DB + this.strictness * 24
+  }
+
+  /** How far above the room's noise floor the gate sits (8 … 16 dB). */
+  private get gateMarginDb(): number {
+    return GATE_MARGIN_DB + this.strictness * 8
+  }
+
+  /** Clarity needed to start a note (0.84 … 0.92). */
+  private get clarityOn(): number {
+    return CLARITY_ON + this.strictness * 0.08
+  }
+
+  /** Level jump that re-strikes the held note (7 … 11 dB). */
+  private get restrikeRiseDb(): number {
+    return ONSET_RISE_DB + RESTRIKE_EXTRA_DB + this.strictness * 4
   }
 
   /** Note currently reported as sounding. */
@@ -131,11 +211,13 @@ export class PitchTracker {
     const events: TrackerEvent[] = []
     if (this.active !== null) events.push({ type: 'off', midi: this.active })
     this.active = null
+    this.lastRelease = null
     this.candidate = null
     this.pendingOnset = false
     this.quietSince = null
     this.unclearSince = null
     this.history = []
+    this.lastAttackAt = -Infinity
     this.gateOpen = false
     this.onsetArmed = true
     return events
@@ -150,7 +232,7 @@ export class PitchTracker {
     for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
     const db = 20 * Math.log10(Math.sqrt(sum / samples.length) + 1e-9)
 
-    const gateOn = Math.max(ABS_GATE_DB, this.floorDb + GATE_MARGIN_DB)
+    const gateOn = Math.max(this.absGateDb, this.floorDb + this.gateMarginDb)
     const gateOff = gateOn - GATE_HYSTERESIS_DB
     this.gateOpen = this.gateOpen ? db >= gateOff : db >= gateOn
 
@@ -164,10 +246,21 @@ export class PitchTracker {
       this.onsetPeak = Math.max(this.onsetPeak, db)
       if (db <= this.onsetPeak - ONSET_REARM_DB) this.onsetArmed = true
     } else if (db >= gateOn && db - recentMin >= ONSET_RISE_DB) {
-      this.onsetArmed = false
-      this.onsetPeak = db
-      this.pendingOnset = true
-      this.candidate = null
+      this.lastAttackAt = now
+      // While a note is held, speaker and room wobble look like small attacks: only a
+      // clear jump, a moment after the last strike, counts as a new one. A smaller
+      // jump leaves the detector armed, since a real attack keeps rising for a frame
+      // or two.
+      const held = this.active !== null
+      const restrike =
+        !held || (db - recentMin >= this.restrikeRiseDb && now - this.activeSince >= RESTRIKE_MIN_MS)
+      if (restrike) {
+        this.onsetArmed = false
+        this.onsetPeak = db
+        this.pendingOnset = true
+        this.candidate = null
+        this.lastRelease = null
+      }
     }
 
     // Pitch, only when the gate is open (saves work and ignores the noise floor).
@@ -176,7 +269,7 @@ export class PitchTracker {
     if (this.gateOpen) {
       const [freq, c] = this.detector.findPitch(samples, this.sampleRate)
       clarity = c
-      const needed = this.active === null ? CLARITY_ON : CLARITY_HOLD
+      const needed = this.active === null ? this.clarityOn : CLARITY_HOLD
       if (c >= needed && freq >= MIN_FREQ_HZ) {
         let m = Math.round(69 + 12 * Math.log2(freq / 440))
         // Above C7 can only be a harmonic or an octave-shifted keyboard: fold it down.
@@ -200,19 +293,21 @@ export class PitchTracker {
       if (!this.gateOpen) {
         this.quietSince ??= now
         this.unclearSince = null
-        if (this.active !== null && now - this.quietSince >= RELEASE_MS) this.release(events)
+        if (this.active !== null && now - this.quietSince >= RELEASE_MS) this.release(events, now)
       } else {
         this.unclearSince ??= now
         if (this.active !== null && now - this.unclearSince >= UNCLEAR_RELEASE_MS) {
-          this.release(events)
+          this.release(events, now)
         }
       }
     }
 
     return {
       db,
-      level: Math.min(1, Math.max(0, (db + 60) / 50)),
+      level: clamp01((db + 60) / 50),
       gateOpen: this.gateOpen,
+      gateDb: gateOn,
+      gateLevel: clamp01((gateOn + 60) / 50),
       rawMidi,
       activeMidi: this.active,
     }
@@ -220,8 +315,23 @@ export class PitchTracker {
 
   private track(m: number, db: number, gateOn: number, now: number, events: TrackerEvent[]): void {
     const active = this.active
-    // Same note (or an octave misread of it) still ringing, and no new attack: hold.
-    if (active !== null && !this.pendingOnset && (m === active || octaveRelated(m, active))) {
+    // Same note (or an overtone / octave misread of it) still ringing, no new attack: hold.
+    if (active !== null && !this.pendingOnset && partOf(m, active)) {
+      this.candidate = null
+      return
+    }
+    // The note just dropped out (speaker distortion, a dip in clarity) and is back
+    // without a new attack: the key never came up, so don't press it again.
+    const last = this.lastRelease
+    if (
+      active === null &&
+      !this.pendingOnset &&
+      last &&
+      now - last.at < REFIRE_GUARD_MS &&
+      partOf(m, last.midi)
+    ) {
+      // Still the same unbroken note: keep the guard up for as long as it rings.
+      last.at = now
       this.candidate = null
       return
     }
@@ -234,7 +344,12 @@ export class PitchTracker {
       this.candidate = { since: now, lastSeen: now, votes: [m] }
       return
     }
-    if (now - c.since < this.debounceMs || c.votes.length < 2) return
+    // Changing pitch with no attack heard (legato, or a resonance under a held note)
+    // needs a longer, steadier read than a struck note.
+    const attacked = this.pendingOnset || now - this.lastAttackAt <= ATTACK_MEMORY_MS
+    const debounce =
+      active !== null && !attacked ? this.debounceMs * LEGATO_DEBOUNCE_FACTOR : this.debounceMs
+    if (now - c.since < debounce || c.votes.length < 2) return
 
     const midi = vote(c.votes)
     this.candidate = null
@@ -244,10 +359,15 @@ export class PitchTracker {
     const velocity = Math.min(1, Math.max(0.25, 0.35 + ((db - gateOn) / 30) * 0.65))
     events.push({ type: 'on', midi, velocity })
     this.active = midi
+    this.activeSince = now
+    this.lastRelease = null
   }
 
-  private release(events: TrackerEvent[]): void {
-    if (this.active !== null) events.push({ type: 'off', midi: this.active })
+  private release(events: TrackerEvent[], now: number): void {
+    if (this.active !== null) {
+      events.push({ type: 'off', midi: this.active })
+      this.lastRelease = { midi: this.active, at: now }
+    }
     this.active = null
     this.candidate = null
     this.pendingOnset = false

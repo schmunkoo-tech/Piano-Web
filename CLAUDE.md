@@ -43,6 +43,10 @@ installed on this account, so this section is the source of truth until it is.
 - **Color:** Apple system dark palette (systemBackground #000, secondary #1C1C1E,
   tertiary #2C2C2E, systemBlue #0A84FF accent). Left hand = systemTeal-ish cyan,
   right hand = systemOrange, consistently everywhere (keys, falling notes, staff).
+- Popovers use `ui/Popover` (portaled, fixed, closes on outside tap / Escape), so a
+  toolbar's overflow can't clip them. App settings live in the gear popover at the
+  right end of the practice toolbar; "Reset Saved Progress" there asks to confirm
+  first and keeps favorites.
 - Respect safe areas (`env(safe-area-inset-*)`) and keep visible focus rings for
   keyboard users.
 - **Home Screen web app (PWA).** `public/manifest.json` + Apple touch icons in
@@ -107,6 +111,12 @@ interface Song {
   C3–E5; `-`/`=` or Left/Right arrows shift the octave; off in text fields and dialogs).
 - All input sources feed the same `noteOn(midi, velocity)` / `noteOff(midi)` path so
   Wait Mode and scoring do not care where a note came from.
+- Mic Mode (`src/audio/micInput.ts` + `pitchTracker.ts`) has a sensitivity slider
+  (noise gate, 0–1, saved per device) beside the Mic segment: inline from 1260 px,
+  in a popover below that. The tracker's held-note guard stops speaker wobble,
+  overtones and clarity dropouts from re-firing a held key. `SongPlayer.noteOn`
+  returns a `NoteVerdict` (`match` / `miss` / `none`) that drives the green / amber
+  mic feedback; keep it paired with an icon and words.
 
 ## 5. Cloud song sync (optional) and Admin PIN
 
@@ -134,7 +144,8 @@ interface Song {
 - Piano sound is a `Tone.Sampler` with the Salamander Grand Piano samples (CC-BY 3.0,
   self-hosted in `public/audio/salamander/`, C2–C7 every minor third) → subtle reverb →
   limiter. The old `PolySynth` stays as the fallback while samples load or if they
-  fail. `public/sw.js` caches the app and samples for offline use; its sample list
+  fail. Decoded samples are trimmed to their attack (no leading silence), and the
+  context's `lookAhead` is kept at 0 on every interaction. `public/sw.js` caches the app and samples for offline use; its sample list
   must match `SAMPLE_FILES` in `engine.ts`, and bump its `VERSION` to reset caches.
 - Keep heavy libraries (`opensheetmusicdisplay`, `@tonejs/midi`) lazily imported in
   the view/importer that needs them.
