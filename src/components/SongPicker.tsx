@@ -127,7 +127,7 @@ export function SongPicker({
           id={panelId}
           role="dialog"
           aria-label="Song library"
-          className="glass-thick popover-in absolute top-full left-0 z-50 mt-2 flex max-h-[min(620px,78vh)] w-[500px] max-w-[calc(100vw-24px)] origin-top-left flex-col rounded-card"
+          className="glass-thick popover-in absolute top-full left-0 z-50 mt-2 flex max-h-[min(620px,78vh)] w-[600px] max-w-[calc(100vw-24px)] origin-top-left flex-col rounded-card"
         >
           <div className="flex flex-col gap-2 border-b border-separator p-2">
             <label htmlFor={searchId} className="sr-only">

@@ -3,7 +3,7 @@
  * tagged here by id, and every song the user added is "Custom".
  */
 
-export type SongCategory = 'beginner' | 'pop' | 'classical' | 'warmup' | 'custom'
+export type SongCategory = 'beginner' | 'pop' | 'classical' | 'warmup' | 'holiday' | 'custom'
 export type SongFilter = 'all' | SongCategory
 
 export const SONG_FILTERS: ReadonlyArray<{ value: SongFilter; label: string }> = [
@@ -12,6 +12,7 @@ export const SONG_FILTERS: ReadonlyArray<{ value: SongFilter; label: string }> =
   { value: 'pop', label: 'Pop' },
   { value: 'classical', label: 'Classical' },
   { value: 'warmup', label: 'Warm\u2011Up' },
+  { value: 'holiday', label: 'Holiday' },
   { value: 'custom', label: 'Custom' },
 ]
 
@@ -26,6 +27,11 @@ const STARTER_CATEGORIES: Readonly<Record<string, readonly SongCategory[]>> = {
   'starter-paper-lanterns': ['pop'],
   'starter-warm-up': ['warmup', 'beginner'],
   'starter-hands-together': ['warmup'],
+  'starter-jingle-bells': ['holiday'],
+  'starter-we-wish-you': ['holiday'],
+  'starter-silent-night': ['holiday'],
+  'starter-deck-the-halls': ['holiday'],
+  'starter-joy-to-the-world': ['holiday'],
 }
 
 export function songCategories(id: string, userAdded: boolean): readonly SongCategory[] {

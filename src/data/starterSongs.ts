@@ -625,7 +625,326 @@ export const handsTogether: Song = parseSong({
   notes: [...voice(drillRight, 'right', DRILL_BPM), ...voice(drillLeft, 'left', DRILL_BPM)],
 })
 
-/** Library order: beginner pieces, then classical, pop and warm-ups. */
+// ---------------------------------------------------------------------------
+// Holiday songs (11–15). All public domain, all in C major. The right hand has
+// the melody; the left hand plays one shared set of chord shapes around C3:
+// a bass note on the downbeat, then the rest of the chord.
+
+type HolidayChord = 'C' | 'F' | 'G' | 'G7' | 'D7'
+
+const HOLIDAY_VOICINGS: Readonly<Record<HolidayChord, [root: string, upper: string]>> = {
+  C: ['C3', 'E3 G3'],
+  F: ['F2', 'A2 C3'],
+  G: ['G2', 'B2 D3'],
+  G7: ['G2', 'B2 F3'],
+  D7: ['D3', 'F#3 C4'],
+}
+
+/**
+ * One chord for `beats` beats: a block chord (1 beat), bass + chord (2), an
+ * "oom-pah-pah" waltz (3) or a held bass + held chord (4).
+ */
+function comp(chord: HolidayChord, beats: 1 | 2 | 3 | 4): Step[] {
+  const [root, upper] = HOLIDAY_VOICINGS[chord]
+  switch (beats) {
+    case 1:
+      return [[`${root} ${upper}`, 1, undefined, chord]]
+    case 2:
+      return [[root, 1, undefined, chord], [upper, 1]]
+    case 3:
+      return [[root, 1, undefined, chord], [upper, 1], [upper, 1]]
+    case 4:
+      return [[root, 2, undefined, chord], [upper, 2]]
+  }
+}
+
+/** Closing chord, held. */
+const holdChord = (chord: HolidayChord, beats: number): Step[] => {
+  const [root, upper] = HOLIDAY_VOICINGS[chord]
+  return [[`${root} ${upper}`, beats, undefined, chord]]
+}
+
+/** One `comp` per bar. */
+const bars = (beats: 3 | 4, chords: HolidayChord[]): Step[] => chords.flatMap((c) => comp(c, beats))
+
+// ---------------------------------------------------------------------------
+// 11. Jingle Bells: James Lord Pierpont (1857). Verse 1 ("Dashing through the
+//     snow") and the chorus, with its "hey!" first ending and closing second half.
+
+const JINGLE_BPM = 120
+
+const jingleRight: Step[] = [
+  // Verse
+  ['G4', 1, 'Dash-'], ['E5', 1, 'ing'], ['D5', 1, 'through'], ['C5', 1, 'the'],
+  ['G4', 3, 'snow,'], ['G4', 0.5, 'in'], ['G4', 0.5, 'a'],
+  ['G4', 1, 'one-'], ['E5', 1, 'horse'], ['D5', 1, 'o-'], ['C5', 1, 'pen'],
+  ['A4', 4, 'sleigh,'],
+  ['A4', 1, "O'er"], ['F5', 1, 'the'], ['E5', 1, 'fields'], ['D5', 1, 'we'],
+  ['B4', 4, 'go,'],
+  ['G5', 1, 'laugh-'], ['G5', 1, 'ing'], ['F5', 1, 'all'], ['D5', 1, 'the'],
+  ['E5', 4, 'way;'],
+  ['G4', 1, 'Bells'], ['E5', 1, 'on'], ['D5', 1, 'bob-'], ['C5', 1, 'tail'],
+  ['G4', 4, 'ring,'],
+  ['G4', 1, 'mak-'], ['E5', 1, 'ing'], ['D5', 1, 'spir-'], ['C5', 1, 'its'],
+  ['A4', 3, 'bright;'], ['A4', 1, 'what'],
+  ['A4', 1, 'fun'], ['F5', 1, 'it'], ['E5', 1, 'is'], ['D5', 1, 'to'],
+  ['G5', 1, 'ride'], ['G5', 1, 'and'], ['G5', 1, 'sing'], ['G5', 1, 'a'],
+  ['A5', 1, 'sleigh-'], ['G5', 1, 'ing'], ['F5', 1, 'song'], ['D5', 1, 'to-'],
+  ['C5', 2, 'night!'], ['r', 2],
+  // Chorus
+  ['E4', 1, 'Jin-'], ['E4', 1, 'gle'], ['E4', 2, 'bells,'],
+  ['E4', 1, 'jin-'], ['E4', 1, 'gle'], ['E4', 2, 'bells,'],
+  ['E4', 1, 'jin-'], ['G4', 1, 'gle'], ['C4', 1.5, 'all'], ['D4', 0.5, 'the'],
+  ['E4', 4, 'way;'],
+  ['F4', 1, 'Oh'], ['F4', 1, 'what'], ['F4', 1.5, 'fun'], ['F4', 0.5, 'it'],
+  ['F4', 1, 'is'], ['E4', 1, 'to'], ['E4', 1, 'ride'], ['E4', 0.5, 'in'], ['E4', 0.5, 'a'],
+  ['E4', 1, 'one-'], ['D4', 1, 'horse'], ['D4', 1, 'o-'], ['E4', 1, 'pen'],
+  ['D4', 2, 'sleigh,'], ['G4', 2, 'hey!'],
+  ['E4', 1, 'Jin-'], ['E4', 1, 'gle'], ['E4', 2, 'bells,'],
+  ['E4', 1, 'jin-'], ['E4', 1, 'gle'], ['E4', 2, 'bells,'],
+  ['E4', 1, 'jin-'], ['G4', 1, 'gle'], ['C4', 1.5, 'all'], ['D4', 0.5, 'the'],
+  ['E4', 4, 'way;'],
+  ['F4', 1, 'Oh'], ['F4', 1, 'what'], ['F4', 1.5, 'fun'], ['F4', 0.5, 'it'],
+  ['F4', 1, 'is'], ['E4', 1, 'to'], ['E4', 1, 'ride'], ['E4', 0.5, 'in'], ['E4', 0.5, 'a'],
+  ['G4', 1, 'one-'], ['G4', 1, 'horse'], ['F4', 1, 'o-'], ['D4', 1, 'pen'],
+  ['C4', 4, 'sleigh!'],
+]
+
+const jingleLeft: Step[] = [
+  ...bars(4, ['C', 'C', 'C', 'F', 'F', 'G', 'G7', 'C']),
+  ...bars(4, ['C', 'C', 'C', 'F', 'F', 'G', 'G7', 'C']),
+  ...bars(4, ['C', 'C', 'C', 'C', 'F', 'C', 'G', 'G']),
+  ...bars(4, ['C', 'C', 'C', 'C', 'F', 'C', 'G7']),
+  ...holdChord('C', 4),
+]
+
+export const jingleBells: Song = parseSong({
+  id: 'starter-jingle-bells',
+  title: 'Jingle Bells',
+  artist: 'Traditional',
+  key: 'C',
+  bpm: JINGLE_BPM,
+  timeSignature: [4, 4],
+  notes: [...voice(jingleRight, 'right', JINGLE_BPM), ...voice(jingleLeft, 'left', JINGLE_BPM)],
+})
+
+// ---------------------------------------------------------------------------
+// 12. We Wish You a Merry Christmas: English West Country carol, 3/4. Verse and
+//     "Good tidings" refrain. Bar 1 is a short intro so the pickup "We" falls on
+//     beat 3.
+
+const WISH_BPM = 128
+
+const wishRight: Step[] = [
+  ['r', 2], ['G4', 1, 'We'],
+  ['C5', 1, 'wish'], ['C5', 0.5, 'you'], ['D5', 0.5, 'a'], ['C5', 0.5, 'mer-'], ['B4', 0.5, 'ry'],
+  ['A4', 1, 'Christ-'], ['A4', 1, 'mas,'], ['A4', 1, 'we'],
+  ['D5', 1, 'wish'], ['D5', 0.5, 'you'], ['E5', 0.5, 'a'], ['D5', 0.5, 'mer-'], ['C5', 0.5, 'ry'],
+  ['B4', 1, 'Christ-'], ['G4', 1, 'mas,'], ['G4', 1, 'we'],
+  ['E5', 1, 'wish'], ['E5', 0.5, 'you'], ['F5', 0.5, 'a'], ['E5', 0.5, 'mer-'], ['D5', 0.5, 'ry'],
+  ['C5', 1, 'Christ-'], ['A4', 1, 'mas'], ['G4', 0.5, 'and'], ['G4', 0.5, 'a'],
+  ['A4', 1, 'hap-'], ['D5', 1, 'py'], ['B4', 1, 'new'],
+  ['C5', 2, 'year.'], ['G4', 1, 'Good'],
+  ['C5', 1, 'ti-'], ['C5', 1, 'dings'], ['C5', 1, 'we'],
+  ['B4', 2, 'bring'], ['B4', 1, 'to'],
+  ['C5', 1, 'you'], ['B4', 1, 'and'], ['A4', 1, 'your'],
+  ['G4', 2, 'kin;'], ['D5', 1, 'good'],
+  ['E5', 1, 'ti-'], ['D5', 1, 'dings'], ['C5', 1, 'for'],
+  ['G5', 1, 'Christ-'], ['G4', 1, 'mas'], ['G4', 0.5, 'and'], ['G4', 0.5, 'a'],
+  ['A4', 1, 'hap-'], ['D5', 1, 'py'], ['B4', 1, 'new'],
+  ['C5', 3, 'year!'],
+]
+
+const wishLeft: Step[] = [
+  ...comp('C', 3),
+  ...bars(3, ['C', 'F', 'D7', 'G', 'C', 'F']), ...comp('F', 1), ...comp('G', 2), ...comp('C', 3),
+  ...bars(3, ['C', 'G', 'D7', 'G', 'C', 'C']), ...comp('F', 1), ...comp('G', 2),
+  ...holdChord('C', 3),
+]
+
+export const weWishYou: Song = parseSong({
+  id: 'starter-we-wish-you',
+  title: 'We Wish You a Merry Christmas',
+  artist: 'Traditional',
+  key: 'C',
+  bpm: WISH_BPM,
+  timeSignature: [3, 4],
+  notes: [...voice(wishRight, 'right', WISH_BPM), ...voice(wishLeft, 'left', WISH_BPM)],
+})
+
+// ---------------------------------------------------------------------------
+// 13. Silent Night: Franz Xaver Gruber (1818), English words John Freeman Young
+//     (1859). Gentle 3/4 with an "oom-pah-pah" left hand. Melisma notes carry no
+//     lyric: "lent" and "and" slur A–G, the first "peace" rises C–E.
+
+const SILENT_BPM = 84
+
+const silentRight: Step[] = [
+  ['G4', 1.5, 'Si-'], ['A4', 0.5, 'lent'], ['G4', 1],
+  ['E4', 3, 'night,'],
+  ['G4', 1.5, 'ho-'], ['A4', 0.5, 'ly'], ['G4', 1],
+  ['E4', 3, 'night,'],
+  ['D5', 2, 'All'], ['D5', 1, 'is'],
+  ['B4', 3, 'calm,'],
+  ['C5', 2, 'all'], ['C5', 1, 'is'],
+  ['G4', 3, 'bright'],
+  ['A4', 2, 'Round'], ['A4', 1, 'yon'],
+  ['C5', 1.5, 'Vir-'], ['B4', 0.5, 'gin'], ['A4', 1, 'Mo-'],
+  ['G4', 1.5, 'ther'], ['A4', 0.5, 'and'], ['G4', 1],
+  ['E4', 3, 'Child.'],
+  ['A4', 2, 'Ho-'], ['A4', 1, 'ly'],
+  ['C5', 1.5, 'In-'], ['B4', 0.5, 'fant'], ['A4', 1, 'so'],
+  ['G4', 1.5, 'ten-'], ['A4', 0.5, 'der'], ['G4', 1, 'and'],
+  ['E4', 3, 'mild,'],
+  ['D5', 2, 'Sleep'], ['D5', 1, 'in'],
+  ['F5', 1.5, 'heav-'], ['D5', 0.5, 'en-'], ['B4', 1, 'ly'],
+  ['C5', 3, 'peace,'],
+  ['E5', 3],
+  ['C5', 1.5, 'Sleep'], ['G4', 0.5, 'in'], ['E4', 1, 'heav-'],
+  ['G4', 1.5, 'en-'], ['F4', 0.5, 'ly'], ['D4', 1],
+  ['C4', 6, 'peace.'],
+]
+
+const silentLeft: Step[] = [
+  ...bars(3, ['C', 'C', 'C', 'C', 'G', 'G', 'C', 'C']),
+  ...bars(3, ['F', 'F', 'C', 'C', 'F', 'F', 'C', 'C']),
+  ...bars(3, ['G', 'G7', 'C', 'C', 'C', 'G7']),
+  ...holdChord('C', 6),
+]
+
+export const silentNight: Song = parseSong({
+  id: 'starter-silent-night',
+  title: 'Silent Night',
+  artist: 'Franz Xaver Gruber',
+  key: 'C',
+  bpm: SILENT_BPM,
+  timeSignature: [3, 4],
+  notes: [...voice(silentRight, 'right', SILENT_BPM), ...voice(silentLeft, 'left', SILENT_BPM)],
+})
+
+// ---------------------------------------------------------------------------
+// 14. Deck the Halls: Welsh tune "Nos Galan", English words Thomas Oliphant
+//     (1862). Two verses on the same tune. The third line's "fa la la" borrows
+//     one F#, as written.
+
+const DECK_BPM = 124
+
+/** The verse tune, one entry per sung syllable. */
+const DECK_TUNE: ReadonlyArray<[pitch: string, beats: number]> = [
+  ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 1], ['D4', 1], ['E4', 1], ['C4', 1],
+  ['D4', 0.5], ['E4', 0.5], ['F4', 0.5], ['D4', 0.5], ['E4', 1.5], ['D4', 0.5], ['C4', 1], ['B3', 1], ['C4', 2],
+  ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 1], ['D4', 1], ['E4', 1], ['C4', 1],
+  ['D4', 0.5], ['E4', 0.5], ['F4', 0.5], ['D4', 0.5], ['E4', 1.5], ['D4', 0.5], ['C4', 1], ['B3', 1], ['C4', 2],
+  ['D4', 1.5], ['E4', 0.5], ['F4', 1], ['D4', 1], ['E4', 1.5], ['F4', 0.5], ['G4', 1], ['D4', 1],
+  ['E4', 0.5], ['F#4', 0.5], ['G4', 1], ['A4', 0.5], ['B4', 0.5], ['C5', 1], ['B4', 1], ['A4', 1], ['G4', 2],
+  ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 1], ['D4', 1], ['E4', 1], ['C4', 1],
+  ['A4', 0.5], ['A4', 0.5], ['A4', 0.5], ['A4', 0.5], ['G4', 1.5], ['F4', 0.5], ['E4', 1], ['D4', 1], ['C4', 2],
+]
+
+const FA_LA = 'Fa la la la la, la la la la.'
+
+/** Sets one verse's words (syllables split on spaces and after "-") to the tune. */
+function deckVerse(lines: readonly [string, string, string, string]): Step[] {
+  const words = lines
+    .flatMap((line, i) => [line, i === 2 ? 'Fa la la, la la la, la la la.' : FA_LA])
+    .join(' ')
+    .replace(/-/g, '- ')
+    .split(/\s+/)
+  if (words.length !== DECK_TUNE.length) {
+    throw new Error(`Deck the Halls: ${words.length} syllables for ${DECK_TUNE.length} notes`)
+  }
+  return DECK_TUNE.map(([pitch, beats], i): Step => [pitch, beats, words[i]])
+}
+
+const deckRight: Step[] = [
+  ...deckVerse([
+    'Deck the halls with boughs of hol-ly,',
+    "'Tis the sea-son to be jol-ly,",
+    'Don we now our gay ap-par-el,',
+    'Troll the an-cient Yule-tide car-ol,',
+  ]),
+  ...deckVerse([
+    'See the blaz-ing Yule be-fore us,',
+    'Strike the harp and join the cho-rus,',
+    'Fol-low me in mer-ry mea-sure,',
+    'While I tell of Yule-tide trea-sure,',
+  ]),
+]
+
+const deckCadence: Step[] = [...comp('F', 1), ...comp('G', 1), ...comp('C', 2)]
+const deckVerseLeft: Step[] = [
+  ...comp('C', 4), ...comp('F', 2), ...comp('C', 2), ...comp('G7', 2), ...comp('C', 2), ...deckCadence,
+  ...comp('C', 4), ...comp('F', 2), ...comp('C', 2), ...comp('G7', 2), ...comp('C', 2), ...deckCadence,
+  ...comp('G7', 4), ...comp('C', 2), ...comp('G', 2), ...comp('C', 2), ...comp('D7', 2), ...comp('G', 4),
+  ...comp('C', 4), ...comp('F', 2), ...comp('C', 2), ...comp('F', 2), ...comp('C', 2),
+]
+
+const deckLeft: Step[] = [
+  ...deckVerseLeft, ...comp('C', 1), ...comp('G7', 1), ...comp('C', 2),
+  ...deckVerseLeft, ...comp('C', 1), ...comp('G7', 1), ...holdChord('C', 2),
+]
+
+export const deckTheHalls: Song = parseSong({
+  id: 'starter-deck-the-halls',
+  title: 'Deck the Halls',
+  artist: 'Traditional',
+  key: 'C',
+  bpm: DECK_BPM,
+  timeSignature: [4, 4],
+  notes: [...voice(deckRight, 'right', DECK_BPM), ...voice(deckLeft, 'left', DECK_BPM)],
+})
+
+// ---------------------------------------------------------------------------
+// 15. Joy to the World: words Isaac Watts (1719), tune "Antioch" arranged by
+//     Lowell Mason (1839) from Handel. Written in 2/4; here two of its bars make
+//     one 4/4 bar. Melisma notes ("sing", the second "heav'n") carry no lyric.
+
+const JOY_BPM = 108
+
+const joyRight: Step[] = [
+  ['C5', 1, 'Joy'], ['B4', 0.75, 'to'], ['A4', 0.25, 'the'],
+  ['G4', 1.5, 'world!'], ['F4', 0.5, 'the'],
+  ['E4', 1, 'Lord'], ['D4', 1, 'is'],
+  ['C4', 1.5, 'come!'], ['G4', 0.5, 'Let'],
+  ['A4', 1.5, 'earth'], ['A4', 0.5, 're-'],
+  ['B4', 1.5, 'ceive'], ['B4', 0.5, 'her'],
+  ['C5', 1.5, 'King;'], ['C5', 0.5, 'Let'],
+  ['C5', 0.5, 'ev-'], ['B4', 0.5, "'ry"], ['A4', 0.5, 'heart'], ['G4', 0.5, 'pre-'],
+  ['G4', 0.75, 'pare'], ['F4', 0.25, 'Him'], ['E4', 0.5, 'room,'], ['C5', 0.5, 'And'],
+  ['C5', 0.5, "heav'n"], ['B4', 0.5, 'and'], ['A4', 0.5, 'na-'], ['G4', 0.5, 'ture'],
+  ['G4', 0.75, 'sing,'], ['F4', 0.25], ['E4', 1],
+  ['E4', 0.5, 'And'], ['E4', 0.5, "heav'n"], ['E4', 0.5, 'and'], ['E4', 0.25, 'na-'], ['F4', 0.25, 'ture'],
+  ['G4', 1.5, 'sing,'], ['F4', 0.25], ['E4', 0.25],
+  ['D4', 0.5, 'And'], ['D4', 0.5, "heav'n"], ['D4', 0.5, 'and'], ['D4', 0.25, 'na-'], ['E4', 0.25, 'ture'],
+  ['F4', 1.5, 'sing,'], ['E4', 0.25], ['D4', 0.25],
+  ['C4', 0.5, 'And'], ['C5', 1, "heav'n,"], ['A4', 0.5, 'and'],
+  ['G4', 0.75, "heav'n,"], ['F4', 0.25], ['E4', 0.5, 'and'], ['F4', 0.5, 'na-'],
+  ['E4', 1, 'ture'], ['D4', 1],
+  ['C4', 4, 'sing.'],
+]
+
+/** Two chords per 4/4 bar (one per 2/4 bar of the hymn). */
+const halves = (chords: HolidayChord[]): Step[] => chords.flatMap((c) => comp(c, 2))
+
+const joyLeft: Step[] = [
+  ...halves(['C', 'C']), ...comp('C', 1), ...comp('G', 1), ...comp('C', 2),
+  ...halves(['F', 'G', 'C', 'C']), ...comp('G7', 1), ...comp('C', 1),
+  ...halves(['C']), ...comp('G', 1), ...comp('C', 1),
+  ...halves(['C', 'C', 'G7', 'G7', 'F', 'C']), ...comp('C', 1), ...comp('G', 1),
+  ...holdChord('C', 4),
+]
+
+export const joyToTheWorld: Song = parseSong({
+  id: 'starter-joy-to-the-world',
+  title: 'Joy to the World',
+  artist: 'Traditional',
+  key: 'C',
+  bpm: JOY_BPM,
+  timeSignature: [4, 4],
+  notes: [...voice(joyRight, 'right', JOY_BPM), ...voice(joyLeft, 'left', JOY_BPM)],
+})
+
+/** Library order: beginner pieces, then classical, pop, warm-ups and holiday songs. */
 export const starterSongs: readonly Song[] = [
   odeToJoy,
   twinkleTwinkle,
@@ -637,4 +956,9 @@ export const starterSongs: readonly Song[] = [
   paperLanterns,
   warmUp,
   handsTogether,
+  jingleBells,
+  weWishYou,
+  silentNight,
+  deckTheHalls,
+  joyToTheWorld,
 ]

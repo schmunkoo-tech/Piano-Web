@@ -101,9 +101,10 @@ interface Song {
 - `src/lib/exporters/midi.ts` turns any `Song` back into a type-1 `.mid` (one track
   per hand, tempo / meter / key in the header, lyrics and chord markers); the Library
   tab offers JSON and .MID downloads for every song.
-- Starter songs (`src/data/starterSongs.ts`, 10 songs) are public domain or written
-  for the app; library filters (Beginner, Pop, Classical, Warm-Up, Custom) are tagged
-  by id in `src/lib/songCategories.ts`.
+- Starter songs (`src/data/starterSongs.ts`, 15 songs) are public domain or written
+  for the app; never bundle copyrighted melodies or lyrics (users can add those for
+  personal use via Add Song). Library filters (Beginner, Pop, Classical, Warm-Up,
+  Holiday, Custom) are tagged by id in `src/lib/songCategories.ts`.
 
 ## 4. Input: Web MIDI is optional
 
