@@ -98,12 +98,22 @@ interface Song {
 - Notes are sorted by `startTime`. `pitch` and `midi` must agree (use the helpers in
   `src/lib/notes.ts`).
 - Hand assignment when the source has none: midi < 60 → left, otherwise right.
+- MIDI import (`src/lib/importers/midi.ts`, `readMidiFile()`) always drops channel 10
+  (General MIDI drums) and reports how many notes it skipped. Each other track is
+  listed in Add Song's Tracks group (name, instrument, channel, notes, range) and
+  can be switched off; `songFromTracks()` in `midiTracks.ts` rebuilds the song from
+  the tracks left on. At least one track stays on.
 - `src/lib/exporters/midi.ts` turns any `Song` back into a type-1 `.mid` (one track
   per hand, tempo / meter / key in the header, lyrics and chord markers); the Library
   tab offers JSON and .MID downloads for every song.
-- Starter songs (`src/data/starterSongs.ts`, 15 songs) are public domain or written
+- Starter songs (`src/data/starterSongs.ts`, 29 songs) are public domain or written
   for the app; never bundle copyrighted melodies or lyrics (users can add those for
-  personal use via Add Song). Library filters (All, Disney, Pop, Holiday, Beginner,
+  personal use via Add Song). The Disney filter's starter songs are the public-domain
+  concert pieces Disney animated (Tchaikovsky, Schubert, Dukas), arranged from the
+  composers' melodies, never Disney's own songs or lyrics; Carol of the Bells uses
+  Leontovych's Ukrainian text, not Wilhousky's English words. Sung words go through
+  `sing()`, which checks the syllable count (`~` holds a syllable over one more note,
+  `_` joins two words on one note). Library filters (All, Disney, Pop, Holiday, Beginner,
   Classical, Warm-Up, Custom) and each starter song's difficulty (Easy / Intermediate)
   are tagged by id in `src/lib/songCategories.ts`. A song the user adds is always
   Custom plus the category picked in Add Song (kept on the library entry and in the

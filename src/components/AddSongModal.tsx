@@ -41,6 +41,7 @@ import type { LibrarySong } from '../lib/songLibrary'
 import { parseSong } from '../lib/importers/json'
 import { promptTemplate } from '../lib/importers/promptTemplate'
 import { ACCEPTED_EXTENSIONS, type FileImport, importSongFile } from '../lib/importers/file'
+import { type MidiTrack, songFromTracks } from '../lib/importers/midiTracks'
 import {
   DEFAULT_SPLIT_MIDI,
   fileSlug,
@@ -313,6 +314,8 @@ function UploadTab({ onDraft, categoryField }: ImportTabProps) {
   const [swap, setSwap] = useState(false)
   const [title, setTitle] = useState('')
   const [artist, setArtist] = useState('')
+  /** MIDI tracks switched off in the Tracks group, by track index. */
+  const [mutedTracks, setMutedTracks] = useState<ReadonlySet<number>>(() => new Set())
 
   const load = async (file: File | undefined) => {
     if (!file) return
@@ -325,6 +328,7 @@ function UploadTab({ onDraft, categoryField }: ImportTabProps) {
       setArtist(result.song.artist === 'Unknown Artist' ? '' : result.song.artist)
       setSplit(DEFAULT_SPLIT_MIDI)
       setSwap(false)
+      setMutedTracks(new Set())
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -335,9 +339,18 @@ function UploadTab({ onDraft, categoryField }: ImportTabProps) {
   // The song as it will be saved: hands re-split live as the controls change.
   const song = useMemo(() => {
     if (!loaded) return null
+    const tracks = loaded.midi?.tracks ?? []
+    const chosen =
+      mutedTracks.size > 0
+        ? songFromTracks(
+            loaded.song,
+            tracks,
+            new Set(tracks.map((t) => t.index).filter((i) => !mutedTracks.has(i))),
+          )
+        : loaded.song
     const handed =
       loaded.source === 'midi'
-        ? splitHands(loaded.song, split, swap)
+        ? splitHands(chosen, split, swap)
         : swap
           ? swapHands(loaded.song)
           : loaded.song
@@ -346,7 +359,7 @@ function UploadTab({ onDraft, categoryField }: ImportTabProps) {
       title: title.trim() || loaded.song.title,
       artist: artist.trim() || 'Unknown Artist',
     }
-  }, [loaded, split, swap, title, artist])
+  }, [loaded, mutedTracks, split, swap, title, artist])
 
   useEffect(() => {
     if (busy) onDraft({ state: 'busy' })
@@ -402,7 +415,8 @@ function UploadTab({ onDraft, categoryField }: ImportTabProps) {
               {busy ? 'Reading file…' : 'Drop a MIDI or MusicXML file'}
             </p>
             <p className="mt-1 text-subheadline text-label-secondary">
-              .mid or .musicxml, up to 5 MB. MIDI notes are split into hands at Middle C.
+              .mid or .musicxml, up to 5 MB. MIDI drums are left out, and the notes are
+              split into hands at Middle C.
             </p>
           </div>
           {fileInput}
@@ -457,6 +471,15 @@ function UploadTab({ onDraft, categoryField }: ImportTabProps) {
 
       {categoryField}
 
+      {loaded.midi && (loaded.midi.tracks.length > 1 || loaded.midi.drumNotes > 0) && (
+        <TracksGroup
+          tracks={loaded.midi.tracks}
+          drumNotes={loaded.midi.drumNotes}
+          muted={mutedTracks}
+          onChange={setMutedTracks}
+        />
+      )}
+
       <Group
         title="Hands"
         footer={
@@ -476,6 +499,59 @@ function UploadTab({ onDraft, categoryField }: ImportTabProps) {
 
       {song && <SongPreview song={song} />}
     </div>
+  )
+}
+
+/**
+ * One switch per melodic MIDI track, so a part (a bass line, strings, a second
+ * melody) can be left out. Drum-channel notes never get this far.
+ */
+function TracksGroup({
+  tracks,
+  drumNotes,
+  muted,
+  onChange,
+}: {
+  tracks: readonly MidiTrack[]
+  drumNotes: number
+  muted: ReadonlySet<number>
+  onChange: (muted: ReadonlySet<number>) => void
+}) {
+  const playing = tracks.length - muted.size
+  const drums =
+    drumNotes > 0
+      ? `Drums on channel 10 were left out (${drumNotes.toLocaleString()} ${drumNotes === 1 ? 'note' : 'notes'}).`
+      : ''
+  const footer =
+    tracks.length > 1 ? `Turn off any part you don’t want to play. ${drums}`.trim() : drums
+  return (
+    <Group title="Tracks" footer={footer}>
+      {tracks.map((track) => {
+        const on = !muted.has(track.index)
+        const onlyOne = on && playing === 1
+        const details = [
+          track.instrument && track.instrument !== track.name ? track.instrument : '',
+          `Channel ${track.channel}`,
+          `${track.notes.length.toLocaleString()} ${track.notes.length === 1 ? 'note' : 'notes'}`,
+          `${midiToPitch(track.low)}–${midiToPitch(track.high)}`,
+        ].filter(Boolean)
+        return (
+          <Switch
+            key={track.index}
+            label={track.name}
+            checked={on}
+            disabled={onlyOne}
+            description={[...details, ...(onlyOne && tracks.length > 1 ? ['last track on'] : [])].join(' · ')}
+            onChange={(next) => {
+              const updated = new Set(muted)
+              if (next) updated.delete(track.index)
+              else updated.add(track.index)
+              onChange(updated)
+            }}
+          />
+        )
+      })}
+    </Group>
   )
 }
 

@@ -64,7 +64,21 @@ const STARTER_TAGS: Readonly<
   'starter-we-wish-you': { categories: ['holiday'], difficulty: 'easy' },
   'starter-silent-night': { categories: ['holiday'], difficulty: 'easy' },
   'starter-deck-the-halls': { categories: ['holiday'], difficulty: 'easy' },
-  'starter-joy-to-the-world': { categories: ['holiday'], difficulty: 'intermediate' },
+  'starter-joy-to-the-world': { categories: ['holiday'], difficulty: 'easy' },
+  'starter-o-christmas-tree': { categories: ['holiday'], difficulty: 'easy' },
+  'starter-away-in-a-manger': { categories: ['holiday'], difficulty: 'easy' },
+  'starter-first-noel': { categories: ['holiday'], difficulty: 'easy' },
+  'starter-good-king-wenceslas': { categories: ['holiday'], difficulty: 'easy' },
+  'starter-carol-of-the-bells': { categories: ['holiday'], difficulty: 'intermediate' },
+  'starter-auld-lang-syne': { categories: ['holiday'], difficulty: 'easy' },
+  'starter-sleeping-beauty-waltz': { categories: ['disney', 'classical'], difficulty: 'easy' },
+  'starter-sugar-plum-fairy': { categories: ['disney', 'classical'], difficulty: 'intermediate' },
+  'starter-waltz-of-the-flowers': { categories: ['disney', 'classical'], difficulty: 'easy' },
+  'starter-ave-maria': { categories: ['disney', 'classical'], difficulty: 'easy' },
+  'starter-sorcerers-apprentice': { categories: ['disney', 'classical'], difficulty: 'intermediate' },
+  'starter-pop-anthem-groove': { categories: ['pop'], difficulty: 'intermediate' },
+  'starter-piano-ballad': { categories: ['pop'], difficulty: 'easy' },
+  'starter-synth-pop-hook': { categories: ['pop'], difficulty: 'intermediate' },
 }
 
 /**
