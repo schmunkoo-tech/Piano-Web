@@ -6,12 +6,13 @@ import { parseSong } from '../lib/importers/json'
  * each goes through `parseSong()` like any pasted playsheet, so they exercise the
  * same unified `Song` path.
  *
- * Authoring format: [pitch | 'r' for rest, beats, lyric?, chord?]. Several pitches
- * separated by spaces ("C3 E3 G3") sound together as a chord. A lyric ending in "-"
- * continues into the next syllable. Chord badges sit on the left-hand note where
- * the harmony changes.
+ * Authoring format: [pitch | 'r' for rest, beats, lyric?, chord?, hold?]. Several
+ * pitches separated by spaces ("C3 E3 G3") sound together as a chord. A lyric ending
+ * in "-" continues into the next syllable. Chord badges sit on the left-hand note
+ * where the harmony changes. `hold` lets a note ring for that many beats while the
+ * next step starts on time, like a held pedal under a broken chord.
  */
-type Step = [pitch: string, beats: number, lyric?: string, chord?: string]
+type Step = [pitch: string, beats: number, lyric?: string, chord?: string, hold?: number]
 
 function voice(steps: Step[], hand: Hand, bpm: number) {
   const beat = 60 / bpm
@@ -24,7 +25,7 @@ function voice(steps: Step[], hand: Hand, bpm: number) {
     lyric?: string
     chord?: string
   }> = []
-  for (const [pitches, beats, lyric, chord] of steps) {
+  for (const [pitches, beats, lyric, chord, hold] of steps) {
     if (pitches !== 'r') {
       pitches.split(/\s+/).forEach((pitch, i) => {
         notes.push({
@@ -32,7 +33,7 @@ function voice(steps: Step[], hand: Hand, bpm: number) {
           hand,
           startTime: t * beat,
           // Slightly detached so repeated notes re-strike clearly.
-          duration: beats * beat * 0.95,
+          duration: (hold ?? beats) * beat * 0.95,
           // Lyric and chord badge once per chord, on its lowest note.
           lyric: i === 0 ? lyric : undefined,
           chord: i === 0 ? chord : undefined,
@@ -627,17 +628,18 @@ export const handsTogether: Song = parseSong({
 
 // ---------------------------------------------------------------------------
 // Holiday songs (11–15). All public domain, all in C major. The right hand has
-// the melody; the left hand plays one shared set of chord shapes around C3:
-// a bass note on the downbeat, then the rest of the chord.
+// the melody (C4 and up, apart from one B3 in Deck the Halls); the left hand
+// stays in one position inside C3–B3 with a shared set of chord shapes: the root
+// on the downbeat, then the rest of the chord.
 
 type HolidayChord = 'C' | 'F' | 'G' | 'G7' | 'D7'
 
 const HOLIDAY_VOICINGS: Readonly<Record<HolidayChord, [root: string, upper: string]>> = {
   C: ['C3', 'E3 G3'],
-  F: ['F2', 'A2 C3'],
-  G: ['G2', 'B2 D3'],
-  G7: ['G2', 'B2 F3'],
-  D7: ['D3', 'F#3 C4'],
+  F: ['F3', 'C3 A3'],
+  G: ['G3', 'D3 B3'],
+  G7: ['G3', 'F3 B3'],
+  D7: ['D3', 'C3 F#3'],
 }
 
 /**
@@ -666,6 +668,18 @@ const holdChord = (chord: HolidayChord, beats: number): Step[] => {
 
 /** One `comp` per bar. */
 const bars = (beats: 3 | 4, chords: HolidayChord[]): Step[] => chords.flatMap((c) => comp(c, beats))
+
+/**
+ * Sets words to a tune, one syllable per note. Syllables split on spaces and after
+ * "-"; a mismatch throws, so a typo can't shift the words off the notes.
+ */
+function sing(song: string, tune: ReadonlyArray<[pitch: string, beats: number]>, text: string): Step[] {
+  const syllables = text.replace(/-/g, '- ').split(/\s+/).filter(Boolean)
+  if (syllables.length !== tune.length) {
+    throw new Error(`${song}: ${syllables.length} syllables for ${tune.length} notes`)
+  }
+  return tune.map(([pitch, beats], i): Step => [pitch, beats, syllables[i]])
+}
 
 // ---------------------------------------------------------------------------
 // 11. Jingle Bells: James Lord Pierpont (1857). Verse 1 ("Dashing through the
@@ -729,37 +743,58 @@ export const jingleBells: Song = parseSong({
 })
 
 // ---------------------------------------------------------------------------
-// 12. We Wish You a Merry Christmas: English West Country carol, 3/4. Verse and
-//     "Good tidings" refrain. Bar 1 is a short intro so the pickup "We" falls on
-//     beat 3.
+// 12. We Wish You a Merry Christmas: English West Country carol, 3/4. Verse,
+//     "Good tidings" refrain, the "figgy pudding" verse and the refrain again.
+//     Bar 1 is a short intro so the pickup "We" falls on beat 3.
 
 const WISH_BPM = 128
 
+/** The verse after its pickup: three "wish you a merry Christmas" lines and the close. */
+const WISH_VERSE: ReadonlyArray<[pitch: string, beats: number]> = [
+  ['C5', 1], ['C5', 0.5], ['D5', 0.5], ['C5', 0.5], ['B4', 0.5], ['A4', 1], ['A4', 1], ['A4', 1],
+  ['D5', 1], ['D5', 0.5], ['E5', 0.5], ['D5', 0.5], ['C5', 0.5], ['B4', 1], ['G4', 1], ['G4', 1],
+  ['E5', 1], ['E5', 0.5], ['F5', 0.5], ['E5', 0.5], ['D5', 0.5], ['C5', 1], ['A4', 1], ['G4', 0.5], ['G4', 0.5],
+  ['A4', 1], ['D5', 1], ['B4', 1], ['C5', 2],
+]
+
+/** "Good tidings" after its pickup. */
+const WISH_REFRAIN: ReadonlyArray<[pitch: string, beats: number]> = [
+  ['C5', 1], ['C5', 1], ['C5', 1], ['B4', 2], ['B4', 1], ['C5', 1], ['B4', 1], ['A4', 1], ['G4', 2], ['D5', 1],
+  ['E5', 1], ['D5', 1], ['C5', 1], ['G5', 1], ['G4', 1], ['G4', 0.5], ['G4', 0.5], ['A4', 1], ['D5', 1], ['B4', 1], ['C5', 2],
+]
+
+const WISH_TIDINGS = 'ti-dings we bring to you and your kin; good ti-dings for Christ-mas and a hap-py new year!'
+
 const wishRight: Step[] = [
   ['r', 2], ['G4', 1, 'We'],
-  ['C5', 1, 'wish'], ['C5', 0.5, 'you'], ['D5', 0.5, 'a'], ['C5', 0.5, 'mer-'], ['B4', 0.5, 'ry'],
-  ['A4', 1, 'Christ-'], ['A4', 1, 'mas,'], ['A4', 1, 'we'],
-  ['D5', 1, 'wish'], ['D5', 0.5, 'you'], ['E5', 0.5, 'a'], ['D5', 0.5, 'mer-'], ['C5', 0.5, 'ry'],
-  ['B4', 1, 'Christ-'], ['G4', 1, 'mas,'], ['G4', 1, 'we'],
-  ['E5', 1, 'wish'], ['E5', 0.5, 'you'], ['F5', 0.5, 'a'], ['E5', 0.5, 'mer-'], ['D5', 0.5, 'ry'],
-  ['C5', 1, 'Christ-'], ['A4', 1, 'mas'], ['G4', 0.5, 'and'], ['G4', 0.5, 'a'],
-  ['A4', 1, 'hap-'], ['D5', 1, 'py'], ['B4', 1, 'new'],
-  ['C5', 2, 'year.'], ['G4', 1, 'Good'],
-  ['C5', 1, 'ti-'], ['C5', 1, 'dings'], ['C5', 1, 'we'],
-  ['B4', 2, 'bring'], ['B4', 1, 'to'],
-  ['C5', 1, 'you'], ['B4', 1, 'and'], ['A4', 1, 'your'],
-  ['G4', 2, 'kin;'], ['D5', 1, 'good'],
-  ['E5', 1, 'ti-'], ['D5', 1, 'dings'], ['C5', 1, 'for'],
-  ['G5', 1, 'Christ-'], ['G4', 1, 'mas'], ['G4', 0.5, 'and'], ['G4', 0.5, 'a'],
-  ['A4', 1, 'hap-'], ['D5', 1, 'py'], ['B4', 1, 'new'],
-  ['C5', 3, 'year!'],
+  ...sing(
+    'We Wish You',
+    WISH_VERSE,
+    'wish you a mer-ry Christ-mas, we wish you a mer-ry Christ-mas, we wish you a mer-ry Christ-mas and a hap-py new year.',
+  ),
+  ['G4', 1, 'Good'],
+  ...sing('We Wish You', WISH_REFRAIN, WISH_TIDINGS),
+  ['G4', 1, 'Oh,'],
+  ...sing(
+    'We Wish You',
+    WISH_VERSE,
+    'bring us some fig-gy pud-ding, oh, bring us some fig-gy pud-ding, oh, bring us some fig-gy pud-ding and a cup of good cheer.',
+  ),
+  ['G4', 1, 'Good'],
+  // Last "year!" holds the whole bar.
+  ...sing('We Wish You', [...WISH_REFRAIN.slice(0, -1), ['C5', 3]], WISH_TIDINGS),
 ]
+
+/** Seven bars of verse or refrain harmony; each section's last bar is added by the caller. */
+const wishVerseLeft: Step[] = [...bars(3, ['C', 'F', 'D7', 'G', 'C', 'F']), ...comp('F', 1), ...comp('G', 2)]
+const wishRefrainLeft: Step[] = [...bars(3, ['C', 'G', 'D7', 'G', 'C', 'C']), ...comp('F', 1), ...comp('G', 2)]
 
 const wishLeft: Step[] = [
   ...comp('C', 3),
-  ...bars(3, ['C', 'F', 'D7', 'G', 'C', 'F']), ...comp('F', 1), ...comp('G', 2), ...comp('C', 3),
-  ...bars(3, ['C', 'G', 'D7', 'G', 'C', 'C']), ...comp('F', 1), ...comp('G', 2),
-  ...holdChord('C', 3),
+  ...wishVerseLeft, ...comp('C', 3),
+  ...wishRefrainLeft, ...comp('C', 3),
+  ...wishVerseLeft, ...comp('C', 3),
+  ...wishRefrainLeft, ...holdChord('C', 3),
 ]
 
 export const weWishYou: Song = parseSong({
@@ -774,8 +809,9 @@ export const weWishYou: Song = parseSong({
 
 // ---------------------------------------------------------------------------
 // 13. Silent Night: Franz Xaver Gruber (1818), English words John Freeman Young
-//     (1859). Gentle 3/4 with an "oom-pah-pah" left hand. Melisma notes carry no
-//     lyric: "lent" and "and" slur A–G, the first "peace" rises C–E.
+//     (1859). Gentle 3/4 over a rising broken chord in the left hand, each note
+//     ringing to the end of the bar. Melisma notes carry no lyric: "lent" and
+//     "and" slur A–G, the first "peace" rises C–E.
 
 const SILENT_BPM = 84
 
@@ -805,10 +841,25 @@ const silentRight: Step[] = [
   ['C4', 6, 'peace.'],
 ]
 
+/** Close-position shapes, so the hand barely moves: C3–G3, C3–A3, D3–B3, F3–B3. */
+const SILENT_SHAPES: Readonly<Record<'C' | 'F' | 'G' | 'G7', [string, string, string]>> = {
+  C: ['C3', 'E3', 'G3'],
+  F: ['C3', 'F3', 'A3'],
+  G: ['D3', 'G3', 'B3'],
+  G7: ['F3', 'G3', 'B3'],
+}
+
+/** One 3/4 bar per chord: three rising quarters, all held to the bar line. */
+const brokenBars = (chords: Array<keyof typeof SILENT_SHAPES>): Step[] =>
+  chords.flatMap((chord): Step[] => {
+    const [low, mid, high] = SILENT_SHAPES[chord]
+    return [[low, 1, undefined, chord, 3], [mid, 1, undefined, undefined, 2], [high, 1]]
+  })
+
 const silentLeft: Step[] = [
-  ...bars(3, ['C', 'C', 'C', 'C', 'G', 'G', 'C', 'C']),
-  ...bars(3, ['F', 'F', 'C', 'C', 'F', 'F', 'C', 'C']),
-  ...bars(3, ['G', 'G7', 'C', 'C', 'C', 'G7']),
+  ...brokenBars(['C', 'C', 'C', 'C', 'G', 'G', 'C', 'C']),
+  ...brokenBars(['F', 'F', 'C', 'C', 'F', 'F', 'C', 'C']),
+  ...brokenBars(['G', 'G7', 'C', 'C', 'C', 'G7']),
   ...holdChord('C', 6),
 ]
 
@@ -843,17 +894,10 @@ const DECK_TUNE: ReadonlyArray<[pitch: string, beats: number]> = [
 
 const FA_LA = 'Fa la la la la, la la la la.'
 
-/** Sets one verse's words (syllables split on spaces and after "-") to the tune. */
+/** Sets one verse's four lines, each followed by its "fa la la", to the tune. */
 function deckVerse(lines: readonly [string, string, string, string]): Step[] {
-  const words = lines
-    .flatMap((line, i) => [line, i === 2 ? 'Fa la la, la la la, la la la.' : FA_LA])
-    .join(' ')
-    .replace(/-/g, '- ')
-    .split(/\s+/)
-  if (words.length !== DECK_TUNE.length) {
-    throw new Error(`Deck the Halls: ${words.length} syllables for ${DECK_TUNE.length} notes`)
-  }
-  return DECK_TUNE.map(([pitch, beats], i): Step => [pitch, beats, words[i]])
+  const words = lines.flatMap((line, i) => [line, i === 2 ? 'Fa la la, la la la, la la la.' : FA_LA])
+  return sing('Deck the Halls', DECK_TUNE, words.join(' '))
 }
 
 const deckRight: Step[] = [
@@ -871,7 +915,9 @@ const deckRight: Step[] = [
   ]),
 ]
 
-const deckCadence: Step[] = [...comp('F', 1), ...comp('G', 1), ...comp('C', 2)]
+// "la la la" closes on C4–B3–C4: the G chord drops its B3 to G3 + F3 so the
+// hands never share a key.
+const deckCadence: Step[] = [...comp('F', 1), ['G3 F3', 1, undefined, 'G7'], ...comp('C', 2)]
 const deckVerseLeft: Step[] = [
   ...comp('C', 4), ...comp('F', 2), ...comp('C', 2), ...comp('G7', 2), ...comp('C', 2), ...deckCadence,
   ...comp('C', 4), ...comp('F', 2), ...comp('C', 2), ...comp('G7', 2), ...comp('C', 2), ...deckCadence,

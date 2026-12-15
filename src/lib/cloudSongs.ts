@@ -2,6 +2,7 @@ import type { Song } from '../types/song'
 import { parseSong } from './importers/json'
 import type { LibrarySong } from './songLibrary'
 import { getSupabase } from './supabase'
+import { isSongCategory } from './songCategories'
 
 /**
  * The shared `songs` table in Supabase (see `supabase/schema.sql`).
@@ -88,15 +89,22 @@ function rowToEntry(row: SongRow): LibrarySong | null {
     })
     const source = data.source === 'midi' || data.source === 'musicxml' ? data.source : 'json'
     const addedAt = Date.parse(row.created_at)
-    return { song, source, addedAt: Number.isFinite(addedAt) ? addedAt : 0, synced: true }
+    return {
+      song,
+      source,
+      addedAt: Number.isFinite(addedAt) ? addedAt : 0,
+      synced: true,
+      category: isSongCategory(data.category) ? data.category : undefined,
+    }
   } catch (e) {
     console.warn(`[piano-web] Skipped unreadable cloud song "${row.id}":`, e)
     return null
   }
 }
 
-function entryToRow({ song, source, addedAt }: LibrarySong) {
-  const data: Song & { source: LibrarySong['source'] } = { ...song, source }
+function entryToRow({ song, source, addedAt, category }: LibrarySong) {
+  // `category` rides along in `data`, so the table needs no new column.
+  const data: Song & Pick<LibrarySong, 'source' | 'category'> = { ...song, source, category }
   return {
     id: song.id,
     title: song.title,

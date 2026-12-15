@@ -1,5 +1,6 @@
 import type { Song, SongSource } from '../types/song'
 import { parseSong } from './importers/json'
+import { type SongCategory, isSongCategory } from './songCategories'
 
 /**
  * Songs the user added (uploaded or pasted), persisted in localStorage next to the
@@ -20,6 +21,8 @@ export interface LibrarySong {
    * saved before cloud sync existed) means it lives only on this device so far.
    */
   synced?: boolean
+  /** Library tab picked in Add Song, besides Custom. Missing or "custom": Custom only. */
+  category?: SongCategory
 }
 
 const STORAGE_KEY = 'piano-web.library.v1'
@@ -43,6 +46,7 @@ export function loadLibrary(): LibrarySong[] {
         source,
         addedAt: typeof e.addedAt === 'number' ? e.addedAt : 0,
         synced: e.synced === true,
+        category: isSongCategory(e.category) ? e.category : undefined,
       })
     } catch {
       // Skip an unreadable entry rather than losing the whole library.

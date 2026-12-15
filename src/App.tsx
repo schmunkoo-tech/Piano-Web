@@ -89,7 +89,7 @@ export default function App() {
       : starterSongs[0]
   const libraryEntries = useMemo<LibraryEntry[]>(
     () => [
-      ...library.songs.map((s) => ({ song: s.song, userAdded: true })),
+      ...library.songs.map((s) => ({ song: s.song, userAdded: true, category: s.category })),
       ...starterSongs.map((song) => ({ song, userAdded: false })),
     ],
     [library.songs],

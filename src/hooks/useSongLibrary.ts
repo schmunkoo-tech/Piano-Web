@@ -129,8 +129,14 @@ export function useSongLibrary() {
 
   /** Saves on this device straight away, then uploads in the background. */
   const add = useCallback(
-    (song: Song, source: LibrarySong['source']) => {
-      const entry: LibrarySong = { song, source, addedAt: Date.now(), synced: false }
+    (song: Song, source: LibrarySong['source'], category?: LibrarySong['category']) => {
+      const entry: LibrarySong = {
+        song,
+        source,
+        addedAt: Date.now(),
+        synced: false,
+        category: category === 'custom' ? undefined : category,
+      }
       commit([...songsRef.current.filter((s) => s.song.id !== song.id), entry])
       if (isCloudConfigured) {
         uploadSongs([entry]).then(

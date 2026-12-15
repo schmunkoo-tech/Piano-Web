@@ -103,8 +103,14 @@ interface Song {
   tab offers JSON and .MID downloads for every song.
 - Starter songs (`src/data/starterSongs.ts`, 15 songs) are public domain or written
   for the app; never bundle copyrighted melodies or lyrics (users can add those for
-  personal use via Add Song). Library filters (Beginner, Pop, Classical, Warm-Up,
-  Holiday, Custom) are tagged by id in `src/lib/songCategories.ts`.
+  personal use via Add Song). Library filters (All, Disney, Pop, Holiday, Beginner,
+  Classical, Warm-Up, Custom) and each starter song's difficulty (Easy / Intermediate)
+  are tagged by id in `src/lib/songCategories.ts`. A song the user adds is always
+  Custom plus the category picked in Add Song (kept on the library entry and in the
+  cloud row's `data.category`); its difficulty is estimated from the notes. Library
+  rows show category badges, difficulty, BPM and length.
+- Holiday arrangements keep the left hand in one position inside C3–B3 (shared
+  voicings in `starterSongs.ts`) and never share a key with the right hand.
 
 ## 4. Input: Web MIDI is optional
 

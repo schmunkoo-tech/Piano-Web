@@ -1,14 +1,34 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { BadgeCheck, Check, ChevronDown, Piano, Search, Star, XCircle } from 'lucide-react'
+import {
+  BadgeCheck,
+  Check,
+  ChevronDown,
+  Piano,
+  Search,
+  Star,
+  XCircle,
+} from 'lucide-react'
 import type { Song } from '../types/song'
 import { SegmentedControl } from './ui/SegmentedControl'
 import { EMPTY_PROGRESS, type ProgressMap, type SongProgress, formatLastPlayed } from '../lib/progress'
-import { SONG_FILTERS, type SongFilter, songCategories } from '../lib/songCategories'
+import {
+  CATEGORY_LABELS,
+  DIFFICULTY_LABELS,
+  SONG_FILTERS,
+  type SongCategory,
+  type SongFilter,
+  songCategories,
+  songDifficulty,
+} from '../lib/songCategories'
+import { songDuration } from '../lib/theory'
+import { formatDuration } from '../lib/songTools'
 
 export interface LibraryEntry {
   song: Song
   /** Uploaded or pasted by the user (the "Custom" filter). */
   userAdded: boolean
+  /** User songs: the category picked in Add Song, besides Custom. */
+  category?: SongCategory
 }
 
 interface SongPickerProps {
@@ -69,8 +89,8 @@ export function SongPicker({
 
   const sections = useMemo<Section[]>(() => {
     const q = query.trim().toLowerCase()
-    const matches = entries.filter(({ song, userAdded }) => {
-      if (filter !== 'all' && !songCategories(song.id, userAdded).includes(filter)) return false
+    const matches = entries.filter(({ song, userAdded, category }) => {
+      if (filter !== 'all' && !songCategories(song.id, userAdded, category).includes(filter)) return false
       if (!q) return true
       return [song.title, song.artist, song.key].some((s) => s.toLowerCase().includes(q))
     })
@@ -127,7 +147,7 @@ export function SongPicker({
           id={panelId}
           role="dialog"
           aria-label="Song library"
-          className="glass-thick popover-in absolute top-full left-0 z-50 mt-2 flex max-h-[min(620px,78vh)] w-[600px] max-w-[calc(100vw-24px)] origin-top-left flex-col rounded-card"
+          className="glass-thick popover-in absolute top-full left-0 z-50 mt-2 flex max-h-[min(620px,78vh)] w-[640px] max-w-[calc(100vw-24px)] origin-top-left flex-col rounded-card"
         >
           <div className="flex flex-col gap-2 border-b border-separator p-2">
             <label htmlFor={searchId} className="sr-only">
@@ -173,7 +193,7 @@ export function SongPicker({
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
             {sections.length === 0 ? (
               <p className="px-3 py-8 text-center text-subheadline text-label-secondary">
-                {query.trim() ? `No songs match “${query.trim()}”.` : 'No songs in this category yet.'}
+                {query.trim() ? `No songs match “${query.trim()}”.` : emptyCategoryText(filter)}
               </p>
             ) : (
               sections.map((section) => (
@@ -182,10 +202,12 @@ export function SongPicker({
                     {section.title}
                   </h3>
                   <ul>
-                    {section.entries.map(({ song }) => (
+                    {section.entries.map(({ song, userAdded, category }) => (
                       <SongRow
                         key={song.id}
                         song={song}
+                        userAdded={userAdded}
+                        category={category}
                         progress={progress[song.id] ?? EMPTY_PROGRESS}
                         selected={song.id === current.id}
                         onSelect={() => choose(song)}
@@ -203,20 +225,41 @@ export function SongPicker({
   )
 }
 
+function emptyCategoryText(filter: SongFilter): string {
+  if (filter === 'all') return 'No songs yet.'
+  if (filter === 'custom') return 'No songs of your own yet. Add one with Add Song.'
+  const label = CATEGORY_LABELS[filter]
+  return `No ${label} songs yet. Add one with Add Song and choose “${label}” as its category.`
+}
+
 function SongRow({
   song,
+  userAdded,
+  category,
   progress,
   selected,
   onSelect,
   onToggleFavorite,
 }: {
   song: Song
+  userAdded: boolean
+  category?: SongCategory
   progress: SongProgress
   selected: boolean
   onSelect: () => void
   onToggleFavorite: () => void
 }) {
   const favorite = !!progress.favorite
+  const { badges, difficulty, length } = useMemo(() => {
+    const all = songCategories(song.id, userAdded, category)
+    // "Custom" only when it's all there is: the My Songs heading already says it.
+    const shown = all.length > 1 ? all.filter((c) => c !== 'custom') : all
+    return {
+      badges: shown.map((c) => CATEGORY_LABELS[c]),
+      difficulty: songDifficulty(song, userAdded),
+      length: formatDuration(songDuration(song)),
+    }
+  }, [song, userAdded, category])
   return (
     <li className="flex items-center gap-1">
       <button
@@ -228,9 +271,28 @@ function SongRow({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-callout font-semibold">{song.title}</span>
           <span className="block truncate text-footnote text-label-secondary">
-            {song.artist} · {song.key} · {song.bpm} BPM
+            {song.artist} · {song.key} · <span className="tabular-nums">{song.bpm} BPM</span> ·{' '}
+            <span className="tabular-nums">
+              <span className="sr-only">length </span>
+              {length}
+            </span>
           </span>
-          <ProgressLine progress={progress} />
+          <span className="mt-1 flex min-w-0 items-center gap-1.5">
+            {badges.map((label) => (
+              <span
+                key={label}
+                className="inline-flex h-5 shrink-0 items-center rounded-full bg-fill px-2 text-caption font-semibold text-label"
+              >
+                {label}
+              </span>
+            ))}
+            {/* Outlined, unlike the filled category badges; the word carries the level. */}
+            <span className="inline-flex h-5 shrink-0 items-center rounded-full px-2 text-caption font-semibold text-label-secondary ring-1 ring-separator ring-inset">
+              <span className="sr-only">Difficulty: </span>
+              {DIFFICULTY_LABELS[difficulty]}
+            </span>
+            <ProgressLine progress={progress} />
+          </span>
         </span>
         <Check
           aria-hidden
@@ -256,14 +318,14 @@ function SongRow({
   )
 }
 
-/** Subtle progress line: completion badge, best accuracy, last played. */
+/** Subtle progress, after the badges: completion badge, best accuracy, last played. */
 function ProgressLine({ progress }: { progress: SongProgress }) {
   const { completions, bestAccuracy, lastPlayedAt } = progress
   if (!completions && lastPlayedAt === undefined) {
-    return <span className="mt-0.5 block text-caption text-label-secondary">Not played yet</span>
+    return <span className="ml-1 truncate text-caption text-label-secondary">Not played yet</span>
   }
   return (
-    <span className="mt-0.5 flex items-center gap-2 text-caption text-label-secondary">
+    <span className="ml-1 flex min-w-0 items-center gap-2 truncate text-caption text-label-secondary">
       {completions > 0 && (
         <span className="inline-flex items-center gap-1 font-semibold text-success">
           <BadgeCheck aria-hidden className="size-3.5 stroke-2" />

@@ -12,6 +12,7 @@ import {
 import {
   Braces,
   Check,
+  ChevronsUpDown,
   ClipboardPaste,
   Cloud,
   CloudOff,
@@ -51,6 +52,7 @@ import {
 import { KEYBOARD_MAX_MIDI, KEYBOARD_MIN_MIDI, midiToPitch } from '../lib/notes'
 import { newId } from '../lib/id'
 import { downloadSongMidi } from '../lib/exporters/midi'
+import { CATEGORY_LABELS, type SongCategory, USER_CATEGORIES } from '../lib/songCategories'
 import { IconButton } from './ui/IconButton'
 import { SegmentedControl } from './ui/SegmentedControl'
 import { Switch } from './ui/Switch'
@@ -160,6 +162,7 @@ function SheetBody({
   const [uploadDraft, setUploadDraft] = useState<Draft>({ state: 'empty' })
   const [jsonDraft, setJsonDraft] = useState<Draft>({ state: 'empty' })
   const [saveError, setSaveError] = useState('')
+  const [category, setCategory] = useState<SongCategory>('custom')
   const draft = tab === 'upload' ? uploadDraft : tab === 'json' ? jsonDraft : null
   const addLocked = tab !== 'library' && !admin.unlocked
 
@@ -168,7 +171,7 @@ function SheetBody({
     const { song } = fitToKeyboard(draft.song)
     const stored = { ...song, id: newId() }
     try {
-      library.add(stored, draft.source)
+      library.add(stored, draft.source, category)
       onAdded(stored)
       onClose()
     } catch (e) {
@@ -228,10 +231,16 @@ function SheetBody({
         )}
         {/* Tabs stay mounted so switching back keeps a half-finished import. */}
         <div hidden={tab !== 'upload' || addLocked}>
-          <UploadTab onDraft={setUploadDraft} />
+          <UploadTab
+            onDraft={setUploadDraft}
+            categoryField={<CategoryField value={category} onChange={setCategory} />}
+          />
         </div>
         <div hidden={tab !== 'json' || addLocked}>
-          <JsonTab onDraft={setJsonDraft} />
+          <JsonTab
+            onDraft={setJsonDraft}
+            categoryField={<CategoryField value={category} onChange={setCategory} />}
+          />
         </div>
         {tab === 'library' && (
           <LibraryTab
@@ -288,7 +297,13 @@ function LockedPanel({ setupNeeded, onUnlock }: { setupNeeded: boolean; onUnlock
 // ---------------------------------------------------------------------------
 // Tab 1: Upload File
 
-function UploadTab({ onDraft }: { onDraft: (d: Draft) => void }) {
+interface ImportTabProps {
+  onDraft: (d: Draft) => void
+  /** Where the song will show in the library, placed beside the song's details. */
+  categoryField: ReactNode
+}
+
+function UploadTab({ onDraft, categoryField }: ImportTabProps) {
   const inputId = useId()
   const [loaded, setLoaded] = useState<FileImport | null>(null)
   const [busy, setBusy] = useState(false)
@@ -440,6 +455,8 @@ function UploadTab({ onDraft }: { onDraft: (d: Draft) => void }) {
         <Field label="Artist" value={artist} onChange={setArtist} placeholder="Unknown Artist" />
       </Group>
 
+      {categoryField}
+
       <Group
         title="Hands"
         footer={
@@ -504,7 +521,7 @@ function SplitStepper({ value, onChange }: { value: number; onChange: (v: number
 // ---------------------------------------------------------------------------
 // Tab 2: Paste AI JSON
 
-function JsonTab({ onDraft }: { onDraft: (d: Draft) => void }) {
+function JsonTab({ onDraft, categoryField }: ImportTabProps) {
   const textId = useId()
   const [text, setText] = useState('')
   const [songName, setSongName] = useState('')
@@ -627,6 +644,7 @@ function JsonTab({ onDraft }: { onDraft: (d: Draft) => void }) {
                 <span className="text-label-secondary"> · {result.song.artist}</span>
               </span>
             </p>
+            {categoryField}
             <SongPreview song={result.song} />
           </div>
         )}
@@ -991,6 +1009,54 @@ function Group({
       </div>
       {footer && <p className="px-1 text-footnote text-label-secondary">{footer}</p>}
     </section>
+  )
+}
+
+/**
+ * Library category for the new song. A native select: iPadOS shows its own
+ * popover picker, and keyboards and screen readers get a standard control.
+ */
+function CategoryField({
+  value,
+  onChange,
+}: {
+  value: SongCategory
+  onChange: (c: SongCategory) => void
+}) {
+  const id = useId()
+  return (
+    <Group
+      title="Library"
+      footer="The Song Library filter this song shows under. Songs you add always show under Custom too."
+    >
+      <div className="flex min-h-11 items-center gap-3">
+        <label htmlFor={id} className="w-20 shrink-0 text-body">
+          Category
+        </label>
+        <div className="relative min-w-0 flex-1">
+          {/* 16 px+ text: iPadOS Safari zooms the page when a smaller control gets focus. */}
+          <select
+            id={id}
+            value={value}
+            onChange={(e) => {
+              const next = USER_CATEGORIES.find((c) => c === e.currentTarget.value)
+              if (next) onChange(next)
+            }}
+            className="min-h-11 w-full appearance-none rounded-control bg-transparent pr-8 text-body text-label [color-scheme:dark] focus-visible:outline-offset-0"
+          >
+            {USER_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c === 'custom' ? 'Custom only' : CATEGORY_LABELS[c]}
+              </option>
+            ))}
+          </select>
+          <ChevronsUpDown
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 right-1 size-[18px] -translate-y-1/2 stroke-2 text-label-secondary"
+          />
+        </div>
+      </div>
+    </Group>
   )
 }
 
